@@ -185,6 +185,20 @@ let draw_graph () =
       series (fun r -> 1. -. r) hider_color;
       series Fun.id hunter_color
 
+(* the game and outcome last drawn, so the window can keep showing them
+   after training ends *)
+let last_frame = ref None
+
+(* [draw_frame sprites g o] draws [g] and [o] with the speed buttons and the
+   win rate graph *)
+let draw_frame sprites g o =
+  Display.draw
+    ~extra:(fun () ->
+      draw_speed_buttons ();
+      draw_graph ())
+    sprites g o;
+  last_frame := Some (g, o)
+
 (* [show sprites t0 time_limit] is the [on_step] for a round that started at
    wall-clock time [t0]: it waits until the game is no more than --speed
    times ahead of the wall clock, then draws a frame if one is due. After
@@ -208,11 +222,7 @@ let show sprites t0 time_limit =
     if ahead > 0. then Unix.sleepf ahead;
     let now = Unix.gettimeofday () in
     if now -. !last_draw >= frame || o <> Game.Ongoing then begin
-      Display.draw
-        ~extra:(fun () ->
-          draw_speed_buttons ();
-          draw_graph ())
-        sprites g o;
+      draw_frame sprites g o;
       last_draw := now;
       (* Raylib reads the mouse and keyboard while drawing, so a click or
          key press is seen once per frame; > and < are shift+period and
@@ -380,14 +390,25 @@ let () =
     (pct (Trainer.hunter_rate tally))
     (game_total /. float (Trainer.rounds tally))
     (speedup ~game:game_total ~wall:wall_total);
-  Display.unload_sprites sprites;
-  Raylib.close_window ();
   Option.iter Torch_backend.stop backend;
-  match !out with
+  (match !out with
   | Some f ->
       Weights.save f
         { seed; hider = Option.map Ppo.agent hider; hunter = Option.map Ppo.agent hunter };
       Printf.printf "saved to %s\n" f
   | None ->
       if !hider_ppo || !hunter_ppo then
-        print_endline "no --out given, so the trained networks were not saved"
+        print_endline "no --out given, so the trained networks were not saved");
+  (* everything is saved, so keep showing the last round and the final graph
+     until the window is closed *)
+  print_endline "training done: close the window or press Q to quit";
+  Raylib.set_target_fps 30;
+  (* drawing is what reads window events, so only wait if there is a frame *)
+  Option.iter
+    (fun (g, o) ->
+      while not (Raylib.window_should_close ()) do
+        draw_frame sprites g o
+      done)
+    !last_frame;
+  Display.unload_sprites sprites;
+  Raylib.close_window ()
