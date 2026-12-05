@@ -60,9 +60,14 @@ the sides that were PPO. `--out` and `--in` need at least one PPO side.
 
 The trainer shows each round in a window. `--speed` sets how many game
 seconds pass per real second (default 1); `--speed=0` or `--speed=inf` runs
-as fast as possible. While it runs, `>` and `<` in the window step the speed
-through 1x, 5x, 20x and as fast as possible. Closing the window (or pressing
-Q) quits right away without saving.
+as fast as possible. While it runs, click the **1x 5x 20x max** buttons at
+the top of the window, or press `>` and `<`, to change the speed.
+
+The STATS panel graphs who won each batch of `--batch` rounds: hunters in
+red, hiders in green, oldest batch on the left. Closing the window (or
+pressing Q) during training quits right away without saving. When training
+ends, the results are saved first and the window stays open on the last
+round and the final graph until you close it.
 
 ```sh
 dune exec bin/train.exe -- --speed=5
