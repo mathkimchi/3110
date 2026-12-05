@@ -1,8 +1,8 @@
 (* Training runner: plays rounds on the default map in a window at --speed
-   times real time (> and < in the window change it), each from random
-   start positions, trains the PPO sides every --batch rounds and prints
-   the running win rate. Closing the window
-   quits right away without saving. *)
+   times real time (the speed buttons or > and < in the window change it),
+   each from random start positions, trains the PPO sides every --batch
+   rounds, prints the running win rate and graphs each batch's win rate in
+   the window. Closing the window quits right away without saving. *)
 open Hideseek
 
 let rounds = ref 100
@@ -91,10 +91,105 @@ let speedup ~game ~wall = if wall > 0. then game /. wall else infinity
 (* the longest the window goes without a new frame: 60 frames a second *)
 let frame = 1. /. 60.
 
+(* the hunters' win rate in each batch so far, newest first; the hiders won
+   the rest, since a round never ends [Ongoing] *)
+let win_rates = ref []
+
+let ink = Raylib.Color.create 0 0 128 255 (* navy, like the overlay text *)
+let faint = Raylib.Color.create 0 0 128 64
+let hunter_color = Raylib.Color.create 192 48 48 255 (* red, like the camel *)
+let hider_color = Raylib.Color.create 0 128 0 255 (* green, like the cactus *)
+
+(* [text s x y c] writes [s] at canvas pixel ([x], [y]) in color [c]. *)
+let text s x y c = Raylib.draw_text s (int_of_float x) (int_of_float y) 20 c
+
+(* [text_left_of s x y c] writes [s] ending just left of [x]. *)
+let text_left_of s x y c =
+  text s (x -. 6. -. float (Raylib.measure_text s 20)) y c
+
+let speed_label s = if s = infinity then "max" else Printf.sprintf "%gx" s
+
+(* one button per [Trainer.speeds], along the free part of the top bar, in
+   canvas pixels *)
+let speed_buttons =
+  List.mapi
+    (fun i s -> (s, Raylib.Rectangle.create (870. +. (74. *. float i)) 50. 64. 42.))
+    Trainer.speeds
+
+(* [draw_speed_buttons ()] draws the speed buttons, the current speed filled
+   in navy *)
+let draw_speed_buttons () =
+  List.iter
+    (fun (s, r) ->
+      let on = s = !speed in
+      Raylib.draw_rectangle_rounded r 0.5 8 (if on then ink else Raylib.Color.white);
+      let label = speed_label s in
+      let w = float (Raylib.measure_text label 20) in
+      text label
+        (Raylib.Rectangle.x r +. ((Raylib.Rectangle.width r -. w) /. 2.))
+        (Raylib.Rectangle.y r +. 11.)
+        (if on then Raylib.Color.white else ink))
+    speed_buttons
+
+(* [clicked_speed ()] is the speed of the button clicked since the last
+   frame, if any *)
+let clicked_speed () =
+  if Raylib.is_mouse_button_pressed Raylib.MouseButton.Left then
+    let p = Display.to_canvas (Raylib.get_mouse_position ()) in
+    List.find_map
+      (fun (s, r) -> if Raylib.check_collision_point_rec p r then Some s else None)
+      speed_buttons
+  else None
+
+(* the graph's box in the STATS panel, in canvas pixels *)
+let gx = 110.
+let gy = 420.
+let gw = 280.
+let gh = 340.
+
+(* [draw_graph ()] graphs [win_rates] in the STATS panel: one point per
+   batch, oldest at the left, hunters in red and hiders in green *)
+let draw_graph () =
+  let y_of r = gy +. (gh *. (1. -. r)) in
+  text "Win rate per batch" 64. 340. ink;
+  text "hunters" 64. 372. hunter_color;
+  text "hiders" 160. 372. hider_color;
+  Raylib.draw_rectangle_lines_ex (Raylib.Rectangle.create gx gy gw gh) 2. ink;
+  Raylib.draw_line_ex
+    (Raylib.Vector2.create gx (y_of 0.5))
+    (Raylib.Vector2.create (gx +. gw) (y_of 0.5))
+    2. faint;
+  List.iter
+    (fun r -> text_left_of (Printf.sprintf "%.0f%%" (100. *. r)) gx (y_of r -. 10.) ink)
+    [ 1.; 0.5; 0. ];
+  match List.rev !win_rates with
+  | [] -> text "no batches yet" (gx +. 70.) (y_of 0.5 -. 30.) ink
+  | rates ->
+      let n = List.length rates in
+      let x_of i =
+        if n = 1 then gx +. (gw /. 2.) else gx +. (gw *. float i /. float (n - 1))
+      in
+      (* [series f c] draws [f r] for each rate [r] as dots joined by lines *)
+      let series f c =
+        let points =
+          List.mapi (fun i r -> Raylib.Vector2.create (x_of i) (y_of (f r))) rates
+        in
+        ignore
+          (List.fold_left
+             (fun prev p ->
+               Option.iter (fun q -> Raylib.draw_line_ex q p 3. c) prev;
+               Raylib.draw_circle_v p 4. c;
+               Some p)
+             None points)
+      in
+      series (fun r -> 1. -. r) hider_color;
+      series Fun.id hunter_color
+
 (* [show sprites t0 time_limit] is the [on_step] for a round that started at
    wall-clock time [t0]: it waits until the game is no more than --speed
    times ahead of the wall clock, then draws a frame if one is due. After
-   each frame, > and < step --speed through [Trainer.speeds]. Quits the
+   each frame, a speed button sets --speed, and > and < step it through
+   [Trainer.speeds]. Quits the
    program if the window was closed. *)
 let show sprites t0 time_limit =
   let last_draw = ref neg_infinity in
@@ -113,14 +208,22 @@ let show sprites t0 time_limit =
     if ahead > 0. then Unix.sleepf ahead;
     let now = Unix.gettimeofday () in
     if now -. !last_draw >= frame || o <> Game.Ongoing then begin
-      Display.draw sprites g o;
+      Display.draw
+        ~extra:(fun () ->
+          draw_speed_buttons ();
+          draw_graph ())
+        sprites g o;
       last_draw := now;
-      (* Raylib reads the keyboard while drawing, so a key press is seen
-         once per frame; > and < are shift+period and shift+comma *)
+      (* Raylib reads the mouse and keyboard while drawing, so a click or
+         key press is seen once per frame; > and < are shift+period and
+         shift+comma *)
       let s =
-        if Raylib.is_key_pressed Raylib.Key.Period then Trainer.faster !speed
-        else if Raylib.is_key_pressed Raylib.Key.Comma then Trainer.slower !speed
-        else !speed
+        match clicked_speed () with
+        | Some s -> s
+        | None ->
+            if Raylib.is_key_pressed Raylib.Key.Period then Trainer.faster !speed
+            else if Raylib.is_key_pressed Raylib.Key.Comma then Trainer.slower !speed
+            else !speed
       in
       if s <> !speed then begin
         speed := s;
@@ -190,7 +293,7 @@ let () =
   (* same window setup as bin/main.ml, without a target FPS so drawing never
      waits; [show] does the pacing *)
   Raylib.set_config_flags Raylib.ConfigFlags.window_resizable;
-  Raylib.init_window 400 400 "hideseek training";
+  Raylib.init_window 800 650 "hideseek training";
   Raylib.set_exit_key Raylib.Key.Q;
   let sprites = Display.load_sprites () in
   let rng = Random.State.make [| seed |] in
@@ -203,8 +306,10 @@ let () =
   in
   let hider = Option.map Ppo.learner hider and hunter = Option.map Ppo.learner hunter in
   (* [hider_xp] and [hunter_xp] are the experience since the last update,
-     [survived] the lengths of the rounds since then *)
-  let rec loop i hider hunter hider_xp hunter_xp survived tally game_total wall_total =
+     [survived] the lengths of the rounds since then and [batch_tally] who
+     won them *)
+  let rec loop i hider hunter hider_xp hunter_xp survived batch_tally tally game_total
+      wall_total =
     if i > !rounds then (hider, hunter, tally, game_total, wall_total)
     else
       let w = Spawn.randomize rng World.default in
@@ -217,6 +322,7 @@ let () =
       in
       let wall = Unix.gettimeofday () -. t0 in
       let tally = Trainer.record tally o in
+      let batch_tally = Trainer.record batch_tally o in
       Printf.printf
         "round %d/%d: %s in %5.2f s | hiders %5.1f%% hunters %5.1f%% | x%.1f\n%!"
         i !rounds (outcome_name o) secs
@@ -226,6 +332,7 @@ let () =
       let hider_xp = ex.hider :: hider_xp and hunter_xp = ex.hunter :: hunter_xp in
       let survived = secs :: survived in
       if i mod !batch = 0 || i = !rounds then begin
+        win_rates := Trainer.hunter_rate batch_tally :: !win_rates;
         let n = List.length survived in
         Printf.printf "  rounds %d-%d: average survival %.2f s\n%!" (i - n + 1) i
           (List.fold_left ( +. ) 0. survived /. float n);
@@ -254,14 +361,15 @@ let () =
           report "hider" hider_u;
           report "hunter" hunter_u
         end;
-        loop (i + 1) hider hunter [] [] [] tally (game_total +. secs) (wall_total +. wall)
+        loop (i + 1) hider hunter [] [] [] Trainer.empty tally (game_total +. secs)
+          (wall_total +. wall)
       end
       else
-        loop (i + 1) hider hunter hider_xp hunter_xp survived tally (game_total +. secs)
-          (wall_total +. wall)
+        loop (i + 1) hider hunter hider_xp hunter_xp survived batch_tally tally
+          (game_total +. secs) (wall_total +. wall)
   in
   let hider, hunter, tally, game_total, wall_total =
-    loop 1 hider hunter [] [] [] Trainer.empty 0. 0.
+    loop 1 hider hunter [] [] [] Trainer.empty Trainer.empty 0. 0.
   in
   Printf.printf
     "after %d rounds: hiders %d (%.1f%%), hunters %d (%.1f%%) | average \
