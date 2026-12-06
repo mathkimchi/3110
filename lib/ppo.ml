@@ -68,17 +68,90 @@ let log_2pi = log (2. *. Float.pi)
 
 type agent = { policy : Mlp.t; value : Mlp.t; log_std : float array }
 
-(* Layer widths: 4 inputs (see [observe]), two hidden layers of 5, then 2
-   outputs (the mean move x, y) for the policy or 1 (the expected return)
-   for the value network. Wider/deeper can learn more but trains slower.
-   [log_std] is the log of the exploration noise on each action; 0 means
-   standard deviation 1, and it is learned along with the policy. *)
-let init rng =
+type version = V1 | V2
+
+(* how many numbers [observe] / [observe_v2] give *)
+let obs_width = function V1 -> 4 | V2 -> 7
+
+(* Layer widths. V1: 4 inputs (see [observe]), two hidden layers of 5, then
+   2 outputs (the mean move x, y) for the policy or 1 (the expected return)
+   for the value network. V2: 7 inputs (see [observe_v2]), hidden layers of
+   16, and a third policy output, the grab logit, if the side can grab.
+   Wider/deeper can learn more but trains slower. [log_std] is the log of
+   the exploration noise on the move; 0 means standard deviation 1, and it
+   is learned along with the policy. *)
+let policy_sizes ~grab = function
+  | V1 -> [ 4; 5; 5; 2 ]
+  | V2 -> [ 7; 16; 16; (if grab then 3 else 2) ]
+
+let value_sizes v = [ obs_width v; 16; 16; 16; 1 ]
+
+let init_plain ~version ~grab rng =
+  if version = V1 && grab then invalid_arg "Ppo.init: a V1 agent cannot grab";
   {
-    policy = Mlp.init rng [ 4; 5; 5; 2 ];
-    value = Mlp.init rng [ 4; 16; 16; 16; 1 ];
+    policy = Mlp.init rng (policy_sizes ~grab version);
+    value = Mlp.init rng (value_sizes version);
     log_std = [| 0.; 0. |];
   }
+
+let hold_bonus = 6.
+
+(* Wires the last unit of each hidden layer into a path that is on only
+   while the holding flag (input 6) is 1: holding -> unit 1 -> unit 2 ->
+   grab logit, adding [strength] to the logit while holding and nothing
+   otherwise. Those units no longer affect the move. *)
+let encourage_holding ?(strength = hold_bonus) ag =
+  match (Mlp.sizes ag.policy, Mlp.params ag.policy) with
+  | [ 7; h1; h2; 3 ], [ w1; b1; w2; b2; w3; b3 ] ->
+      let k1 = h1 - 1 and k2 = h2 - 1 and gain = 3. in
+      for i = 0 to 6 do
+        w1.((i * h1) + k1) <- (if i = 6 then gain else 0.)
+      done;
+      b1.(k1) <- 0.;
+      for i = 0 to h1 - 1 do
+        w2.((i * h2) + k2) <- (if i = k1 then gain else 0.)
+      done;
+      for j = 0 to h2 - 1 do
+        if j <> k2 then w2.((k1 * h2) + j) <- 0.
+      done;
+      b2.(k2) <- 0.;
+      (* the path's output when holding is tanh (gain * tanh gain) *)
+      w3.(k2 * 3) <- 0.;
+      w3.((k2 * 3) + 1) <- 0.;
+      w3.((k2 * 3) + 2) <- strength /. tanh (gain *. tanh gain);
+      { ag with policy = Mlp.with_params ag.policy [ w1; b1; w2; b2; w3; b3 ] }
+  | _ -> invalid_arg "Ppo.encourage_holding: not a V2 agent that grabs"
+
+let init ?(version = V1) ?(grab = false) rng =
+  let ag = init_plain ~version ~grab rng in
+  if grab then encourage_holding ag else ag
+
+let noise ag = Array.map exp ag.log_std
+let reset_noise ag = { ag with log_std = [| 0.; 0. |] }
+
+let version ag = if List.hd (Mlp.sizes ag.policy) = 4 then V1 else V2
+let last l = List.nth l (List.length l - 1)
+let grabs ag = last (Mlp.sizes ag.policy) = 3
+
+(* the grab logit's bias for a freshly upgraded hider: sigmoid (-2) is
+   about 0.12, so it starts out grabbing now and then *)
+let upgrade_grab_bias = -2.
+
+let upgrade ?(grab = false) rng ag =
+  if version ag <> V1 then invalid_arg "Ppo.upgrade: agent is already V2";
+  let policy = Mlp.widen rng ag.policy (policy_sizes ~grab V2) in
+  let policy =
+    if not grab then policy
+    else
+      let ps = List.rev (Mlp.params policy) in
+      let b = List.hd ps in
+      b.(2) <- upgrade_grab_bias;
+      Mlp.with_params policy (List.rev ps)
+  in
+  (* exploration starts over at a fresh agent's level: a trained agent's
+     small noise would keep it repeating moves that suited the old map *)
+  let up = { policy; value = Mlp.widen rng ag.value (value_sizes V2); log_std = [| 0.; 0. |] } in
+  if grab then encourage_holding up else up
 
 (* ---------- symmetry ---------- *)
 
@@ -86,8 +159,15 @@ let init rng =
    they multiply x and y by: left-right, top-bottom, and both. Observations
    are measured from the middle of the arena, so that is all they do. *)
 let flips = [ (-1., 1.); (1., -1.); (-1., -1.) ]
-let flip_obs (sx, sy) o = [| sx *. o.(0); sy *. o.(1); sx *. o.(2); sy *. o.(3) |]
-let flip_act (sx, sy) a = [| sx *. a.(0); sy *. a.(1) |]
+
+(* what each observation entry is multiplied by: the first 6 entries are
+   x, y pairs, anything after them (the holding flag) does not change *)
+let obs_signs (sx, sy) n = Array.init n (fun i -> if i >= 6 then 1. else if i mod 2 = 0 then sx else sy)
+let flip_obs g o = Array.map2 ( *. ) (obs_signs g (Array.length o)) o
+
+(* the move mirrors, the grab (if any) does not *)
+let flip_act (sx, sy) a =
+  Array.mapi (fun i x -> if i = 0 then sx *. x else if i = 1 then sy *. x else x) a
 
 (* ---------- acting ---------- *)
 
@@ -114,6 +194,29 @@ let observe w (e : Entity.t) =
   let mid = arena /. 2. in
   Array.map (fun v -> (v -. mid) /. arena) [| me.x; me.y; other.x; other.y |]
 
+let observe_v2 w (e : Entity.t) =
+  let base = observe w e in
+  let me = center e in
+  let block, holding =
+    match World.held_block w e.id with
+    | Some i -> (Some (Rect.center (List.nth (World.blocks w) i)), 1.)
+    | None ->
+        (* strict < keeps the earlier block on a tie *)
+        ( List.fold_left
+            (fun best b ->
+              let c = Rect.center b in
+              match best with
+              | Some p when Vec2d.dist me p <= Vec2d.dist me c -> best
+              | _ -> Some c)
+            None (World.blocks w),
+          0. )
+  in
+  let b = Option.value block ~default:me in
+  let mid = arena /. 2. in
+  Array.append base [| (b.x -. mid) /. arena; (b.y -. mid) /. arena; holding |]
+
+let observation ag w e = match version ag with V1 -> observe w e | V2 -> observe_v2 w e
+
 let log_prob ~mean ~log_std a =
   let total = ref 0. in
   Array.iteri
@@ -129,12 +232,39 @@ let normal rng =
   sqrt (-2. *. log u) *. cos (2. *. Float.pi *. v)
 
 let mean ag o = Mlp.forward ag.policy o
-let action_log_prob ag o a = log_prob ~mean:(mean ag o) ~log_std:ag.log_std a
+
+(* log (sigmoid x), without overflow for large |x| *)
+let log_sigmoid x = if x >= 0. then -.log1p (exp (-.x)) else x -. log1p (exp x)
+
+let sigmoid x = 1. /. (1. +. exp (-.x))
+
+(* the move part (first 2 entries) is Gaussian; a third entry, the grab, is
+   1 with probability sigmoid of the third output *)
+let policy_log_prob ~out ~log_std a =
+  let move = log_prob ~mean:(Array.sub out 0 2) ~log_std (Array.sub a 0 2) in
+  if Array.length out = 3 then
+    let l = out.(2) in
+    move +. (a.(2) *. log_sigmoid l) +. ((1. -. a.(2)) *. log_sigmoid (-.l))
+  else move
+
+let action_log_prob ag o a = policy_log_prob ~out:(mean ag o) ~log_std:ag.log_std a
 
 let act rng ag o =
-  let mean = Mlp.forward ag.policy o in
-  let a = Array.mapi (fun i m -> m +. (exp ag.log_std.(i) *. normal rng)) mean in
-  (a, log_prob ~mean ~log_std:ag.log_std a)
+  let out = Mlp.forward ag.policy o in
+  let move = Array.init 2 (fun i -> out.(i) +. (exp ag.log_std.(i) *. normal rng)) in
+  let a =
+    if Array.length out = 3 then
+      Array.append move [| (if Random.State.float rng 1. < sigmoid out.(2) then 1. else 0.) |]
+    else move
+  in
+  (a, policy_log_prob ~out ~log_std:ag.log_std a)
+
+let to_action a =
+  Strategy.{ dir = Vec2d.{ x = a.(0); y = a.(1) }; grab = Array.length a = 3 && a.(2) > 0.5 }
+
+let best_action ag o =
+  let out = mean ag o in
+  Strategy.{ dir = Vec2d.{ x = out.(0); y = out.(1) }; grab = Array.length out = 3 && out.(2) > 0. }
 
 let value ag o = (Mlp.forward ag.value o).(0)
 
@@ -235,9 +365,15 @@ let split like floats =
    value asymmetry). *)
 let torch_update backend l samples orders =
   let pp = policy_params l.ag and vp = Mlp.params l.ag.value in
+  (* each mirroring as the signs it multiplies every observation entry by *)
+  let n_obs = List.hd (Mlp.sizes l.ag.policy) in
   let flips =
     String.concat ";"
-      (List.map (fun (sx, sy) -> Printf.sprintf "%d,%d" (truncate sx) (truncate sy)) flips)
+      (List.map
+         (fun g ->
+           String.concat ","
+             (Array.to_list (Array.map (fun s -> string_of_int (truncate s)) (obs_signs g n_obs))))
+         flips)
   in
   let line =
     Printf.sprintf
@@ -319,9 +455,11 @@ let symmetry_loss l samples =
   if Array.length samples = 0 then (nan, nan)
   else
     let ag = l.ag in
+    (* the mean over every policy output, the grab logit included *)
     let policy g s =
       let a = mean ag (flip_obs g s.obs) and b = flip_act g (mean ag s.obs) in
-      (((a.(0) -. b.(0)) ** 2.) +. ((a.(1) -. b.(1)) ** 2.)) /. 2.
+      let sq = Array.map2 (fun x y -> (x -. y) ** 2.) a b in
+      Array.fold_left ( +. ) 0. sq /. float (Array.length sq)
     in
     let value g s = (value ag (flip_obs g s.obs) -. value ag s.obs) ** 2. in
     (over_flips policy samples, over_flips value samples)
@@ -333,13 +471,15 @@ let write oc ag =
   Mlp.write oc ag.value;
   Printf.fprintf oc "log_std %h %h\n" ag.log_std.(0) ag.log_std.(1)
 
-let last l = List.nth l (List.length l - 1)
-
 let read ic =
   let policy = Mlp.read ic in
   let value = Mlp.read ic in
   let log_std = Scanf.bscanf ic " log_std %h %h" (fun a b -> [| a; b |]) in
   let ps = Mlp.sizes policy and vs = Mlp.sizes value in
-  if List.hd ps <> 4 || last ps <> 2 || List.hd vs <> 4 || last vs <> 1 then
-    failwith "Ppo.read: networks have the wrong input or output widths";
+  let ok =
+    match (List.hd ps, last ps) with
+    | 4, 2 | 7, 2 | 7, 3 -> List.hd vs = List.hd ps && last vs = 1
+    | _ -> false
+  in
+  if not ok then failwith "Ppo.read: networks have the wrong input or output widths";
   { policy; value; log_std }

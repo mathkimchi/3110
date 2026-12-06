@@ -3,12 +3,12 @@
    changing dt does not change how far ahead the agents look. *)
 let dt = 1. /. 20.
 
-let play g =
+let play ?(on_step = fun _ _ -> ()) g =
   let start = Game.time_left g in
   let rec go g =
-    match Game.step g dt with
-    | g, Game.Ongoing -> go g
-    | g, o -> (o, start -. Game.time_left g)
+    let g, o = Game.step g dt in
+    on_step g o;
+    if o = Game.Ongoing then go g else (o, start -. Game.time_left g)
   in
   go g
 
@@ -41,6 +41,32 @@ let survival_reward (role : Entity.role) =
   let r = 1. -. Ppo.gamma ~dt in
   match role with Hider -> r | Hunter -> -.r
 
+(* [crosses r a b] is whether the segment from [a] to [b] runs through the
+   inside of [r] for some positive length (slab clipping on each axis) *)
+let crosses (r : Rect.t) (a : Vec2d.t) (b : Vec2d.t) =
+  let clip (t0, t1) lo hi p d =
+    if d = 0. then if lo < p && p < hi then (t0, t1) else (1., 0.)
+    else
+      let u = (lo -. p) /. d and v = (hi -. p) /. d in
+      (Float.max t0 (Float.min u v), Float.min t1 (Float.max u v))
+  in
+  let t0, t1 = clip (0., 1.) r.pos.x (r.pos.x +. r.w) a.x (b.x -. a.x) in
+  let t0, t1 = clip (t0, t1) r.pos.y (r.pos.y +. r.h) a.y (b.y -. a.y) in
+  t0 < t1
+
+let shielded w =
+  match (List.filter (fun (e : Entity.t) -> e.alive) (World.hiders w), World.hunters w) with
+  | h :: _, hunters ->
+      let a = Rect.center (Entity.hitbox h) in
+      List.exists
+        (fun (u : Entity.t) ->
+          u.alive
+          &&
+          let b = Rect.center (Entity.hitbox u) in
+          List.exists (fun r -> crosses r a b) (World.blocks w))
+        hunters
+  | [], _ -> false
+
 type experience = { hider : Ppo.sample array; hunter : Ppo.sample array }
 
 (* one decision a PPO side made; [reward] is filled in after the step *)
@@ -58,11 +84,11 @@ type log = { mutable steps : step list; mutable count : int }
 let recorder rng ag log : (module Strategy.S) =
   (module struct
     let decide w e =
-      let obs = Ppo.observe w e in
+      let obs = Ppo.observation ag w e in
       let act, logp = Ppo.act rng ag obs in
       log.steps <- { obs; act; logp; value = Ppo.value ag obs; reward = 0. } :: log.steps;
       log.count <- log.count + 1;
-      Vec2d.{ x = act.(0); y = act.(1) }
+      Ppo.to_action act
   end)
 
 let samples ~bootstrap log =
@@ -77,7 +103,7 @@ let samples ~bootstrap log =
       { Ppo.obs = s.obs; act = s.act; logp = s.logp; adv = adv.(i); ret = ret.(i) })
     steps
 
-let play_ppo ?(on_step = fun _ _ -> ()) rng ~time_limit ~hider ~hunter w =
+let play_ppo ?(on_step = fun _ _ -> ()) ?(shield = 0.) rng ~time_limit ~hider ~hunter w =
   if List.length (World.hiders w) <> 1 || List.length (World.hunters w) <> 1
   then invalid_arg "Trainer.play_ppo: need exactly one hider and one hunter";
   let side agent =
@@ -100,11 +126,16 @@ let play_ppo ?(on_step = fun _ _ -> ()) rng ~time_limit ~hider ~hunter w =
   let rec go g =
     let before = (hider_log.count, hunter_log.count) in
     let g, o = Game.step g dt in
-    (* only a step the side decided in, that the hider lived through *)
+    (* only a step the side decided in, that the hider lived through; a
+       block between the hider and the hunter after it pays [shield] times
+       more *)
+    let bonus =
+      if o = Game.Ongoing && shield <> 0. && shielded (Game.world g) then 1. +. shield else 1.
+    in
     let credit log role count_before =
       match log.steps with
       | s :: _ when log.count > count_before && o = Game.Ongoing ->
-          s.reward <- s.reward +. survival_reward role
+          s.reward <- s.reward +. (bonus *. survival_reward role)
       | _ -> ()
     in
     credit hider_log Entity.Hider (fst before);
@@ -119,7 +150,7 @@ let play_ppo ?(on_step = fun _ _ -> ()) rng ~time_limit ~hider ~hunter w =
   let bootstrap agent pick =
     match (o, agent) with
     | Game.Hiders_win, Some ag ->
-        Ppo.value ag (Ppo.observe (Game.world final) (List.hd (pick (Game.world final))))
+        Ppo.value ag (Ppo.observation ag (Game.world final) (List.hd (pick (Game.world final))))
     | _ -> 0.
   in
   ( o,
@@ -140,3 +171,38 @@ let faster s =
 
 let slower s =
   match List.find_opt (fun x -> x < s) (List.rev speeds) with Some x -> x | None -> s
+
+(* ---------- watching rounds ---------- *)
+
+type watch = {
+  mutable rounds : int;
+  mutable steps : int;
+  mutable carrying : int;
+  mutable grabs : int;
+  mutable shielded : int;
+  mutable was_carrying : bool;
+}
+
+let watch () =
+  { rounds = 0; steps = 0; carrying = 0; grabs = 0; shielded = 0; was_carrying = false }
+
+let start_round w =
+  w.rounds <- w.rounds + 1;
+  w.was_carrying <- false
+
+let count_step w g _ =
+  let c = World.carrying (Game.world g) <> [] in
+  w.steps <- w.steps + 1;
+  if c then w.carrying <- w.carrying + 1;
+  if c && not w.was_carrying then w.grabs <- w.grabs + 1;
+  if shielded (Game.world g) then w.shielded <- w.shielded + 1;
+  w.was_carrying <- c
+
+let carry_rate w = if w.steps = 0 then 0. else float w.carrying /. float w.steps
+let shield_rate w = if w.steps = 0 then 0. else float w.shielded /. float w.steps
+let grabs_per_round w = if w.rounds = 0 then 0. else float w.grabs /. float w.rounds
+
+let best_player ag : (module Strategy.S) =
+  (module struct
+    let decide w e = Ppo.best_action ag (Ppo.observation ag w e)
+  end)

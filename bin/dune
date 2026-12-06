@@ -9,3 +9,9 @@
  (name train)
  (modules train)
  (libraries hideseek raylib unix))
+
+(executable
+ (public_name eval)
+ (name eval)
+ (modules eval)
+ (libraries hideseek))

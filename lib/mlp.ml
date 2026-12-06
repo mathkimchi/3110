@@ -78,3 +78,27 @@ let read ic =
       (pairs sizes)
   in
   { sizes; layers }
+
+let widen rng n sizes =
+  let old = n.sizes in
+  if List.length sizes <> List.length old || List.exists2 (fun a b -> a < b) sizes old
+  then invalid_arg "Mlp.widen: new widths must be as many and no smaller";
+  let last = List.length n.layers - 1 in
+  let layers =
+    List.mapi
+      (fun k ((n_in, n_out), (l : layer)) ->
+        let bound = 1. /. sqrt (float n_in) in
+        let w =
+          Array.init (n_in * n_out) (fun idx ->
+              let i = idx / n_out and j = idx mod n_out in
+              if i < l.n_in && j < l.n_out then l.w.((i * l.n_out) + j)
+              else if j >= l.n_out && k < last then
+                (* a new hidden unit: random inputs, so it can learn *)
+                Random.State.float rng (2. *. bound) -. bound
+              else 0.)
+        in
+        let b = Array.init n_out (fun j -> if j < l.n_out then l.b.(j) else 0.) in
+        { n_in; n_out; w; b })
+      (List.combine (pairs sizes) n.layers)
+  in
+  { sizes; layers }
