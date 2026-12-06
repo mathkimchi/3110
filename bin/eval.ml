@@ -16,6 +16,7 @@ let chase = ref false
 let noise = ref 0.
 let noise_halflife = ref Ppo.noise_halflife
 let repeat = ref None
+let hunter_speed = ref None
 
 let nonneg name r =
   Arg.Float
@@ -49,6 +50,12 @@ let speclist =
       nonneg "--noise-halflife" noise_halflife,
       "S  with --noise, how long the noise takes to forget half of itself \
        (default 0.5; 0: fresh every decision, as before)" );
+    ( "--hunter-speed",
+      Arg.Float
+        (fun x ->
+          if Float.is_nan x || x <= 0. then raise (Arg.Bad "--hunter-speed must be greater than 0");
+          hunter_speed := Some x),
+      "X  hunter speed instead of the rules' (hider speed is 120)" );
     ( "--repeat",
       Arg.Int
         (fun n ->
@@ -59,7 +66,8 @@ let speclist =
 
 let usage =
   "eval [--ai=FILE] [--rounds=N] [--seed=N] [--time=SECONDS] [--map=blocks|classic] \
-   [--rules=classic|rebalanced|current] [--chase] [--noise=X] [--noise-halflife=S] [--repeat=N]"
+   [--rules=classic|rebalanced|current|boxes] [--chase] [--noise=X] [--noise-halflife=S] \
+   [--repeat=N] [--hunter-speed=X]"
 
 (* within this distance of the hider (center to center) the hunter is
    "near" it, for the hovering stat *)
@@ -157,10 +165,13 @@ let () =
   in
   let hider = player (fun (w : Weights.t) -> w.hider) "hider"
   and hunter = player (fun (w : Weights.t) -> w.hunter) "hunter" in
+  (* --hunter-speed overrides the rules' hunter speed, whatever order the flags came in *)
+  let rules = ref (match !hunter_speed with Some s -> { !rules with hunter_speed = s } | None -> !rules) in
   let world = Rules.apply !rules (if classic then World.classic else World.default) in
-  Printf.printf "map: %s, rules: %s, %d rounds of %g s, seed %d, networks decide every %d steps%s\n%!"
+  Printf.printf
+    "map: %s, rules: %s (hunter %g, hider %g), %d rounds of %g s, seed %d, networks decide every %d steps%s\n%!"
     (if classic then "classic" else "blocks")
-    !rules.name !rounds !time_limit !seed repeat
+    !rules.name !rules.hunter_speed !rules.hider_speed !rounds !time_limit !seed repeat
     (if !noise > 0. then Printf.sprintf ", noise x%g (halflife %g s)" !noise !noise_halflife
      else ", best moves");
   let watch = Trainer.watch ~detours:true () in

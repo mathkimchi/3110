@@ -13,7 +13,9 @@ let rebalanced =
   { name = "rebalanced"; hider_speed = 120.; hunter_speed = 126.; carry_factor = 0.85; throttle = false }
 
 let current = { rebalanced with name = "current"; throttle = true }
-let all = [ classic; rebalanced; current ]
+(* 2026-12-06: no carry slowdown, so shielding costs the hider nothing *)
+let boxes = { current with name = "boxes"; carry_factor = 1. }
+let all = [ classic; rebalanced; current; boxes ]
 let of_name n = List.find_opt (fun r -> r.name = n) all
 
 let apply r w =

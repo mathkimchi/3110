@@ -33,6 +33,7 @@ let repeat = ref None
 let noise_halflife = ref 0.
 let detour = ref 0.
 let freeze_hunter = ref false
+let near_block = ref 0.
 
 let positive name set x =
   if x <= 0 then raise (Arg.Bad (name ^ " must be greater than 0"));
@@ -119,8 +120,18 @@ let speclist =
         ( List.map (fun (r : Rules.t) -> r.name) Rules.all,
           fun n -> rules := Option.get (Rules.of_name n) ),
       " the rules to play by (see Rules): classic (hunter slower, every move \
-       full speed), rebalanced (hunter faster) or current (the default: \
-       rebalanced, and short moves are slower)" );
+       full speed), rebalanced (hunter faster), current (the default: \
+       rebalanced, and short moves are slower) or boxes (current, and \
+       carrying a block does not slow the hider)" );
+    ( "--near-block",
+      Arg.Float
+        (fun x ->
+          if Float.is_nan x || x < 0. || x > 1. then
+            raise (Arg.Bad "--near-block must be between 0 and 1");
+          near_block := x),
+      " start this fraction of rounds with the hider beside a block, half of \
+       those holding it (see Spawn.near_block), e.g. --near-block=0.5 \
+       (default 0)" );
     ( "--repeat",
       Arg.Int (positive "--repeat" (fun n -> repeat := Some n)),
       " decide every N steps of 0.05 s and keep moving the same way in \
@@ -197,7 +208,7 @@ let usage =
    [--hider-in=FILE] [--hunter-in=FILE] [--python=CMD] [--map=blocks|classic] \
    [--upgrade] [--rays] [--waypoint] [--reset-noise] [--log=FILE] [--encourage-holding] \
    [--checkpoint-every=N] [--shield-bonus=X] [--jitter=X] [--path-shaping=X] [--rules=classic|rebalanced|current] \
-   [--repeat=N] [--noise-halflife=S] [--detour-bonus=X] [--freeze-hunter]"
+   [--repeat=N] [--noise-halflife=S] [--detour-bonus=X] [--freeze-hunter] [--near-block=P]"
 
 (* [checkpoint_name out n] is where the checkpoint after round [n] of a run
    saving to [out] goes: [out] without its extension, then .roundN.txt *)
@@ -575,6 +586,13 @@ let () =
     else
       let w =
         Spawn.randomize rng (Rules.apply !rules (if !classic then World.classic else World.default))
+      in
+      (* --near-block: draws nothing from [rng] when off, so runs without it
+         repeat exactly *)
+      let w =
+        if !near_block > 0. && Random.State.float rng 1. < !near_block then
+          Spawn.near_block ~hold:(Random.State.bool rng) rng w
+        else w
       in
       let t0 = Unix.gettimeofday () in
       Trainer.start_round !batch_watch;

@@ -2235,6 +2235,34 @@ let smooth_tests =
       assert_equal ~cmp:feq 0. (Trainer.cut_off_rate on);
       assert_equal ~cmp:feq 0. (Trainer.detour_rate off);
       assert_equal ~cmp:feq 0. (Trainer.average_detour off) );
+    ( "Rules.boxes: current without the carry slowdown" >:: fun _ ->
+      assert_equal { Rules.current with name = "boxes"; carry_factor = 1. } Rules.boxes;
+      assert_equal (Some Rules.boxes) (Rules.of_name "boxes") );
+    ( "Spawn.near_block: the hider starts in grab reach of a block, far from the hunter" >:: fun _ ->
+      List.iter
+        (fun seed ->
+          let rng = Random.State.make [| seed |] in
+          let hold = seed mod 2 = 0 in
+          let w = Spawn.near_block ~hold rng (spawn seed) in
+          let h = List.hd (World.hiders w) and u = List.hd (World.hunters w) in
+          let box = Entity.hitbox h in
+          let grown = Rect.{ pos = Vec2d.{ x = box.pos.x -. 4.; y = box.pos.y -. 4. }; w = box.w +. 8.; h = box.h +. 8. } in
+          let msg = string_of_int seed in
+          assert_bool msg (List.exists (fun b -> Rect.overlaps grown b) (World.blocks w));
+          assert_bool msg (List.for_all (fun o -> not (Rect.overlaps o box)) (World.walls w @ World.blocks w));
+          assert_bool msg (Vec2d.dist (center h) (center u) >= 100.);
+          assert_equal ~msg (if hold then 1 else 0) (List.length (World.carrying w));
+          (* and the game agrees it can grab: holding Space keeps or takes it *)
+          let grab : (module Strategy.S) =
+            (module struct let decide _ _ = Strategy.{ dir = Vec2d.zero; grab = true } end)
+          in
+          let g = Game.init ~time_limit:1. w [ grab; (module Strategy.Stay) ] in
+          let g, _ = Game.step g Trainer.dt in
+          assert_equal ~msg 1 (List.length (World.carrying (Game.world g))))
+        (List.init 40 Fun.id) );
+    ( "Spawn.near_block: no blocks, no change" >:: fun _ ->
+      let w = Spawn.randomize (Random.State.make [| 1 |]) World.classic in
+      assert_equal (positions w) (positions (Spawn.near_block (Random.State.make [| 1 |]) w)) );
     ( "Weights: repeat round-trips; repeat 1 is not written" >:: fun _ ->
       let ag = Ppo.init (Random.State.make [| 1 |]) in
       let file = Filename.temp_file "weights" ".txt" in
