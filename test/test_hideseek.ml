@@ -1245,12 +1245,229 @@ let widen_tests =
         (fun () -> Mlp.widen (Random.State.make [| 1 |]) n [ 4; 5; 5; 2 ]) );
   ]
 
+(* ---------- Ppo V2 ---------- *)
+
+let v1_agent () = Ppo.init (Random.State.make [| 5 |])
+let v2_hider () = Ppo.init ~version:Ppo.V2 ~grab:true (Random.State.make [| 5 |])
+let upgraded () = Ppo.upgrade ~grab:true (Random.State.make [| 9 |]) (v1_agent ())
+
+(* ppo_world with one block whose center is (100, 300) *)
+let block_world = World.with_blocks ppo_world [ r 85. 285. 30. 30.; r 300. 300. 30. 30. ]
+
+(* 600 samples of made-up 7-number experience for agent [ag] *)
+let fixed_samples7 ag =
+  let rng = Random.State.make [| 12 |] in
+  let f () = Random.State.float rng 1. -. 0.5 in
+  Array.init 600 (fun _ ->
+      let obs = Array.init 7 (fun i -> if i = 6 then Float.round (f () +. 0.5) else f ()) in
+      let act, logp = Ppo.act rng ag obs in
+      { Ppo.obs; act; logp; adv = 3. *. f (); ret = f () +. 0.5 })
+
+let ppo_v2_tests =
+  [
+    ( "init defaults to V1" >:: fun _ ->
+      let ag = v1_agent () in
+      assert_equal Ppo.V1 (Ppo.version ag);
+      assert_bool "no grab" (not (Ppo.grabs ag)) );
+    ( "init V2 with grab" >:: fun _ ->
+      let ag = v2_hider () in
+      assert_equal Ppo.V2 (Ppo.version ag);
+      assert_bool "grabs" (Ppo.grabs ag);
+      assert_equal 3 (Array.length (Ppo.mean ag (Array.make 7 0.1))) );
+    ( "init V2 without grab has 2 outputs" >:: fun _ ->
+      let ag = Ppo.init ~version:Ppo.V2 (Random.State.make [| 1 |]) in
+      assert_bool "no grab" (not (Ppo.grabs ag));
+      assert_equal 2 (Array.length (Ppo.mean ag (Array.make 7 0.1))) );
+    ( "init rejects a V1 agent that grabs" >:: fun _ ->
+      assert_raises (Invalid_argument "Ppo.init: a V1 agent cannot grab") (fun () ->
+          Ppo.init ~grab:true (Random.State.make [| 1 |])) );
+    ( "observe_v2: observe, then the closest block, then not holding" >:: fun _ ->
+      let hider = List.hd (World.entities block_world) in
+      assert_floats
+        [| -165. /. 400.; -125. /. 400.; -5. /. 400.; 195. /. 400.; -100. /. 400.; 100. /. 400.; 0. |]
+        (Ppo.observe_v2 block_world hider) );
+    ( "observe_v2: the carried block, and holding" >:: fun _ ->
+      let w = World.with_carrying block_world [ { hider = 0; block = 1 } ] in
+      let hider = List.hd (World.entities w) in
+      let o = Ppo.observe_v2 w hider in
+      assert_floats [| 115. /. 400.; 115. /. 400.; 1. |] (Array.sub o 4 3) );
+    ( "observe_v2 without blocks uses own center" >:: fun _ ->
+      let hider = List.hd (World.entities ppo_world) in
+      let o = Ppo.observe_v2 ppo_world hider in
+      assert_floats [| o.(0); o.(1); 0. |] (Array.sub o 4 3) );
+    ( "observation follows the agent's version" >:: fun _ ->
+      let hider = List.hd (World.entities block_world) in
+      assert_equal 4 (Array.length (Ppo.observation (v1_agent ()) block_world hider));
+      assert_equal 7 (Array.length (Ppo.observation (v2_hider ()) block_world hider)) );
+    ( "flip_obs of 7 numbers mirrors the block but not the flag" >:: fun _ ->
+      assert_floats [| -0.1; 0.2; -0.3; 0.4; -0.5; 0.6; 1. |]
+        (Ppo.flip_obs (-1., 1.) [| 0.1; 0.2; 0.3; 0.4; 0.5; 0.6; 1. |]) );
+    ( "flip_act leaves the grab alone" >:: fun _ ->
+      assert_floats [| 1.; -2.; 1. |] (Ppo.flip_act (1., -1.) [| 1.; 2.; 1. |]) );
+    ( "observe_v2 of a mirrored world is the mirrored observation" >:: fun _ ->
+      let mirror (e : Entity.t) = { e with pos = { e.pos with x = 400. -. e.pos.x -. e.size } } in
+      let w = World.with_entities block_world (List.map mirror (World.entities block_world)) in
+      let w = World.with_blocks w (List.map mirror_x (World.blocks block_world)) in
+      let hider w = List.hd (World.entities w) in
+      assert_floats
+        (Ppo.flip_obs (-1., 1.) (Ppo.observe_v2 block_world (hider block_world)))
+        (Ppo.observe_v2 w (hider w)) );
+    ( "upgrade plays and values exactly like the V1 agent" >:: fun _ ->
+      let old = v1_agent () and up = upgraded () in
+      assert_equal Ppo.V2 (Ppo.version up);
+      assert_bool "grabs" (Ppo.grabs up);
+      List.iter
+        (fun o7 ->
+          let o4 = Array.sub o7 0 4 in
+          let m = Ppo.mean up o7 in
+          assert_floats (Ppo.mean old o4) (Array.sub m 0 2);
+          assert_equal ~cmp:feq ~printer:string_of_float (-2.) m.(2);
+          assert_equal ~cmp:feq ~printer:string_of_float (Ppo.value old o4) (Ppo.value up o7))
+        [ [| 0.1; 0.2; 0.3; 0.4; 0.5; -0.5; 1. |]; [| -0.4; 0.3; 0.; 0.2; 0.1; 0.1; 0. |] ] );
+    ( "upgrade resets the exploration noise to std 1" >:: fun _ ->
+      (* at the mean move, the move's log density is -log(2 pi) - sum log_std *)
+      let up = upgraded () and o = Array.make 7 0.1 in
+      let m = Ppo.mean up o in
+      let l = Ppo.action_log_prob up o [| m.(0); m.(1); 0. |] -. log (1. -. (1. /. (1. +. exp 2.))) in
+      assert_equal ~cmp:feq ~printer:string_of_float (-.log (2. *. Float.pi)) l );
+    ( "upgrade rejects a V2 agent" >:: fun _ ->
+      assert_raises (Invalid_argument "Ppo.upgrade: agent is already V2") (fun () ->
+          Ppo.upgrade (Random.State.make [| 1 |]) (v2_hider ())) );
+    ( "act grabs as 0 or 1, about sigmoid of the logit often" >:: fun _ ->
+      let ag = upgraded () and rng = Random.State.make [| 3 |] in
+      let o = [| 0.1; 0.2; 0.3; 0.4; 0.5; -0.5; 0. |] in
+      let n = 4000 in
+      let grabs =
+        List.init n (fun _ -> (fst (Ppo.act rng ag o)).(2))
+        |> List.fold_left
+             (fun acc g ->
+               assert_bool "0 or 1" (g = 0. || g = 1.);
+               acc +. g)
+             0.
+      in
+      let p = grabs /. float n and want = 1. /. (1. +. exp 2.) in
+      assert_bool (Printf.sprintf "%f vs %f" p want) (Float.abs (p -. want) < 0.02) );
+    ( "action_log_prob matches act with a grab" >:: fun _ ->
+      let ag = v2_hider () in
+      let o = [| 0.4; 0.4; 0.6; 0.1; -0.2; 0.3; 1. |] in
+      List.iter
+        (fun seed ->
+          let a, l = Ppo.act (Random.State.make [| seed |]) ag o in
+          assert_equal ~cmp:feq ~printer:string_of_float l (Ppo.action_log_prob ag o a))
+        [ 1; 2; 3; 4; 5 ] );
+    ( "the grab's probabilities add up to 1" >:: fun _ ->
+      let ag = v2_hider () and o = Array.make 7 0.2 in
+      let p g = exp (Ppo.action_log_prob ag o [| 0.; 0.; g |] -. Ppo.log_prob ~mean:(Array.sub (Ppo.mean ag o) 0 2) ~log_std:[| 0.; 0. |] [| 0.; 0. |]) in
+      assert_equal ~cmp:feq ~printer:string_of_float 1. (p 0. +. p 1.) );
+    ( "to_action and best_action" >:: fun _ ->
+      let a = Ppo.to_action [| 1.; 2.; 1. |] in
+      assert_bool "grab" a.grab;
+      assert_vec ~x:1. ~y:2. a.dir;
+      assert_bool "no grab entry" (not (Ppo.to_action [| 1.; 2. |]).grab);
+      assert_bool "upgraded hider does not grab at first"
+        (not (Ppo.best_action (upgraded ()) (Array.make 7 0.1)).grab) );
+    ( "write then read a V2 agent" >:: fun _ ->
+      let ag = upgraded () in
+      with_temp (fun file ->
+          Weights.save file { seed = 1; hider = Some ag; hunter = None };
+          let ag' = Option.get (Weights.load file).hider in
+          assert_equal Ppo.V2 (Ppo.version ag');
+          let o = [| 0.3; 0.6; 0.2; 0.9; 0.1; 0.1; 1. |] in
+          assert_floats (Ppo.mean ag o) (Ppo.mean ag' o);
+          assert_equal ~cmp:feq (Ppo.value ag o) (Ppo.value ag' o)) );
+    ( "read rejects other widths" >:: fun _ ->
+      let rng = Random.State.make [| 1 |] in
+      let reads policy value =
+        with_temp (fun file ->
+            let oc = open_out file in
+            Mlp.write oc (Mlp.init rng policy);
+            Mlp.write oc (Mlp.init rng value);
+            output_string oc "log_std 0x0p+0 0x0p+0\n";
+            close_out oc;
+            let ic = Scanf.Scanning.open_in file in
+            Fun.protect ~finally:(fun () -> Scanf.Scanning.close_in ic) (fun () ->
+                match Ppo.read ic with _ -> true | exception Failure _ -> false))
+      in
+      assert_bool "V1" (reads [ 4; 5; 2 ] [ 4; 5; 1 ]);
+      assert_bool "V2 grab" (reads [ 7; 5; 3 ] [ 7; 5; 1 ]);
+      assert_bool "5 inputs" (not (reads [ 5; 5; 2 ] [ 5; 5; 1 ]));
+      assert_bool "V1 with a grab" (not (reads [ 4; 5; 3 ] [ 4; 5; 1 ]));
+      assert_bool "inputs differ" (not (reads [ 7; 5; 2 ] [ 4; 5; 1 ])) );
+    ( "symmetry_loss counts the grab logit" >:: fun _ ->
+      let ag = v2_hider () in
+      let s = (fixed_samples7 ag).(0) in
+      let mean_of xs = List.fold_left ( +. ) 0. xs /. float (List.length xs) in
+      let policy =
+        mean_of
+          (List.concat_map
+             (fun g ->
+               let a = Ppo.mean ag (Ppo.flip_obs g s.obs) and b = Ppo.flip_act g (Ppo.mean ag s.obs) in
+               Array.to_list (Array.map2 (fun x y -> (x -. y) ** 2.) a b))
+             Ppo.flips)
+      in
+      let p, _ = Ppo.symmetry_loss (Ppo.learner ag) [| s |] in
+      assert_equal ~cmp:feq ~printer:string_of_float policy p );
+    torch "PyTorch losses match the OCaml ones for a V2 hider" (fun b ->
+      let ag = v2_hider () in
+      let s = fixed_samples7 ag in
+      let l = Ppo.update b (Random.State.make [| 3 |]) (Ppo.learner ag) s in
+      let (p, v), (sp, sv) = Ppo.torch_losses b l s in
+      let p', v' = Ppo.losses l s and sp', sv' = Ppo.symmetry_loss l s in
+      List.iter
+        (fun (name, want, got) -> assert_equal ~msg:name ~cmp:feq ~printer:string_of_float want got)
+        [ ("policy", p', p); ("value", v', v); ("policy asym", sp', sp); ("value asym", sv', sv) ] );
+    torch "update makes a rewarded grab more likely" (fun b ->
+      let ag = upgraded () in
+      let o = [| 0.1; 0.2; 0.3; 0.4; 0.5; -0.5; 0. |] in
+      let sample g adv =
+        let a = [| 0.; 0.; g |] in
+        { Ppo.obs = o; act = a; logp = Ppo.action_log_prob ag o a; adv; ret = 0. }
+      in
+      let batch = [| sample 1. 1.; sample 0. (-1.); sample 1. 1.; sample 0. (-1.) |] in
+      let l =
+        List.fold_left (fun l i -> Ppo.update b (Random.State.make [| i |]) l batch) (Ppo.learner ag) (List.init 20 Fun.id)
+      in
+      let before = (Ppo.mean ag o).(2) and after = (Ppo.mean (Ppo.agent l) o).(2) in
+      assert_bool (Printf.sprintf "%f -> %f" before after) (after > before) );
+    torch "update on a V2 hunter without grab works" (fun b ->
+      let ag = Ppo.init ~version:Ppo.V2 (Random.State.make [| 2 |]) in
+      let s = fixed_samples7 ag in
+      let l = Ppo.update b (Random.State.make [| 3 |]) (Ppo.learner ag) s in
+      let (p, v), _ = Ppo.torch_losses b l s in
+      let p', v' = Ppo.losses l s in
+      assert_equal ~cmp:feq ~printer:string_of_float p' p;
+      assert_equal ~cmp:feq ~printer:string_of_float v' v );
+  ]
+
+let trainer_v2_tests =
+  [
+    ( "play_ppo with a V2 hider on the block map" >:: fun _ ->
+      let _, _, ex =
+        Trainer.play_ppo (Random.State.make [| 0 |]) ~time_limit:3. ~hider:(Some (upgraded ()))
+          ~hunter:(Some (Ppo.init ~version:Ppo.V2 (Random.State.make [| 4 |])))
+          World.default
+      in
+      Array.iter
+        (fun (s : Ppo.sample) ->
+          assert_equal 7 (Array.length s.obs);
+          assert_equal 3 (Array.length s.act))
+        ex.hider;
+      Array.iter (fun (s : Ppo.sample) -> assert_equal 2 (Array.length s.act)) ex.hunter );
+    ( "V1 agents still play the classic map" >:: fun _ ->
+      let o, _, ex =
+        Trainer.play_ppo (Random.State.make [| 0 |]) ~time_limit:2. ~hider:(Some (v1_agent ()))
+          ~hunter:None World.classic
+      in
+      assert_bool "finished" (o <> Game.Ongoing);
+      Array.iter (fun (s : Ppo.sample) -> assert_equal 4 (Array.length s.obs)) ex.hider );
+  ]
+
 let suite =
   "hideseek" >::: [ "vec2d" >::: vec2d_tests; "rect" >::: rect_tests; "physics" >::: physics_tests; "game" >::: game_tests;
     "shift" >::: shift_tests; "blocks" >::: block_tests; "maps" >::: map_tests;
     "block_spawn" >::: block_spawn_tests; "grab_keys" >::: grab_key_tests;
     "render_blocks" >::: render_block_tests; "widen" >::: widen_tests;
-   
+    "ppo_v2" >::: ppo_v2_tests; "trainer_v2" >::: trainer_v2_tests;
     "timer" >::: timer_tests; "display" >::: display_tests;
     "world" >::: world_tests; "strategy" >::: strategy_tests;
     "spawn" >::: spawn_tests; "trainer" >::: trainer_tests;

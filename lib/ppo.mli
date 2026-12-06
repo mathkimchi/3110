@@ -1,7 +1,10 @@
 (** Proximal Policy Optimization for one side of the game: a policy network
-    that picks a direction and a value network that guesses how good a
-    position is. Both are [Mlp]s of widths 4-5-5-2 (policy) and 4-5-5-1
-    (value), as in issue #29.
+    that picks a direction (and, for a hider on the block map, whether to
+    grab) and a value network that guesses how good a position is. Agents
+    come in two versions, told apart by their input width: V1 (the original
+    game) sees 4 numbers and has policy 4-5-5-2 and value 4-16-16-16-1; V2
+    (the block map) sees 7 and has policy 7-16-16-2, or 7-16-16-3 for a side
+    that grabs, and value 7-16-16-16-1.
 
     Rollouts run the networks forward in OCaml ([Mlp.forward]); the
     training step (backprop and Adam) runs in PyTorch through
@@ -47,33 +50,76 @@ val flips : (float * float) list
     [(1., -1.)] (top-bottom) and [(-1., -1.)] (both). *)
 
 val flip_obs : float * float -> float array -> float array
-(** [flip_obs (sx, sy) o] is observation [o] (see [observe]) of the mirrored
-    position: both x coordinates times [sx], both y coordinates times [sy].
-    Requires: [o] has 4 entries. *)
+(** [flip_obs (sx, sy) o] is observation [o] (see [observe] and
+    [observe_v2]) of the mirrored position: every x coordinate times [sx],
+    every y coordinate times [sy], and the holding flag unchanged. *)
+
+val obs_signs : float * float -> int -> float array
+(** [obs_signs g n] is what [flip_obs g] multiplies each entry of an
+    observation of length [n] by. *)
 
 val flip_act : float * float -> float array -> float array
-(** [flip_act (sx, sy) a] is the move [a] mirrored: [[| sx *. a.(0); sy *. a.(1) |]].
-    Requires: [a] has 2 entries. *)
+(** [flip_act (sx, sy) a] is action (or policy output) [a] mirrored: its
+    first entry times [sx], its second times [sy], and a third (the grab)
+    unchanged. *)
 
 type agent
 (** A policy network, a value network and a log standard deviation per
     direction component.
-    AF: in a state with observation [o], the agent moves in direction [a]
-    drawn from a Gaussian with mean [Mlp.forward policy o] and standard
-    deviation [exp log_std] (independent per component), and expects a
-    return of [Mlp.forward value o].
-    RI: policy widths are 4-...-2, value widths are 4-...-1, and [log_std]
+    AF: in a state with observation [o], let [out = Mlp.forward policy o].
+    The agent moves in direction [(a0, a1)] drawn from a Gaussian with mean
+    [(out.(0), out.(1))] and standard deviation [exp log_std] (independent
+    per component); if [out] has a third entry, it also grabs ([a2 = 1.])
+    with probability [sigmoid out.(2)]. It expects a return of
+    [Mlp.forward value o].
+    RI: policy widths are 4-...-2, 7-...-2 or 7-...-3; value widths are
+    4-...-1 or 7-...-1 with the same input width as the policy; [log_std]
     has 2 entries. *)
 
-val init : Random.State.t -> agent
-(** [init rng] is a fresh 4-5-5-2 / 4-5-5-1 agent with weights drawn from
-    [rng] and standard deviation [1.]. *)
+type version = V1 | V2
+(** V1 agents see [observe] (4 numbers) and never grab; V2 agents see
+    [observe_v2] (7 numbers) and may grab. *)
+
+val init : ?version:version -> ?grab:bool -> Random.State.t -> agent
+(** [init ~version ~grab rng] is a fresh agent of [version] (default [V1]),
+    with a grab output if [grab] (default [false]), weights drawn from [rng]
+    and standard deviation [1.]: 4-5-5-2 / 4-16-16-16-1 for [V1],
+    7-16-16-2 (or -3) / 7-16-16-16-1 for [V2]. [init rng] draws exactly
+    what it did before V2 existed.
+    Raises [Invalid_argument] if [grab] is true for a [V1] agent. *)
+
+val version : agent -> version
+(** [version ag] is [V1] if [ag]'s networks take 4 inputs, else [V2]. *)
+
+val grabs : agent -> bool
+(** [grabs ag] is whether [ag]'s policy has a grab output. *)
+
+val upgrade : ?grab:bool -> Random.State.t -> agent -> agent
+(** [upgrade ~grab rng ag] is V1 agent [ag] as a V2 agent whose mean move
+    and value are exactly [ag]'s at every position, whatever it sees of the
+    blocks, and whose exploration noise is reset to standard deviation [1.]
+    like a fresh agent's, so it tries new moves on the new map (see [Mlp.widen]; new weights into new hidden units are drawn
+    from [rng]). If [grab] (default [false]) it gets a grab output whose
+    weights are [0.] and whose bias is [-2.], so it grabs with probability
+    about 0.12 at first.
+    Raises [Invalid_argument] if [ag] is already V2. *)
 
 val observe : World.t -> Entity.t -> float array
 (** [observe w e] is [[| x; y; ox; oy |]]: the center of [e] and the center
     of the closest living entity of the other role, each measured from the
     middle of the arena ([(arena /. 2., arena /. 2.)]) and divided by
     [arena]. If there is no such entity, [(ox, oy)] is [e]'s own center. *)
+
+val observe_v2 : World.t -> Entity.t -> float array
+(** [observe_v2 w e] is [observe w e] followed by [bx; by; holding]:
+    [(bx, by)] is the center of the block [e] carries if it carries one, else
+    of the closest block (the first in [World.blocks] order on a tie), or
+    [e]'s own center if there are no blocks, measured and scaled like
+    [observe]; [holding] is [1.] if [e] carries a block, else [0.]. *)
+
+val observation : agent -> World.t -> Entity.t -> float array
+(** [observation ag w e] is [observe w e] for a V1 agent and [observe_v2 w e]
+    for a V2 agent: what [ag] sees. *)
 
 val log_prob : mean:float array -> log_std:float array -> float array -> float
 (** [log_prob ~mean ~log_std a] is the log density of [a] under independent
@@ -85,12 +131,23 @@ val mean : agent -> float array -> float array
     observation [o]: [Mlp.forward] of its policy network. *)
 
 val action_log_prob : agent -> float array -> float array -> float
-(** [action_log_prob ag o a] is the log probability density of [ag]'s policy
-    choosing direction [a] at observation [o]. *)
+(** [action_log_prob ag o a] is the log probability (density for the move)
+    of [ag]'s policy choosing action [a] at observation [o]: the move
+    [(a.(0), a.(1))] and, if [ag] grabs, the grab [a.(2)] (0 or 1). *)
 
 val act : Random.State.t -> agent -> float array -> float array * float
-(** [act rng ag o] samples a direction [a] for observation [o] from [ag]'s
-    policy using [rng], and is [(a, log_prob a)]. *)
+(** [act rng ag o] samples an action [a] for observation [o] from [ag]'s
+    policy using [rng] (the move, then the grab as [0.] or [1.] if [ag]
+    grabs), and is [(a, action_log_prob ag o a)]. *)
+
+val to_action : float array -> Strategy.action
+(** [to_action a] is the move [(a.(0), a.(1))] that grabs if [a] has a third
+    entry above [0.5]. *)
+
+val best_action : agent -> float array -> Strategy.action
+(** [best_action ag o] is the most likely action at [o], without the
+    exploration noise: the mean move, grabbing if the grab logit is above
+    [0.]. *)
 
 val value : agent -> float array -> float
 (** [value ag o] is [ag]'s value network on observation [o]. *)
@@ -160,8 +217,8 @@ val losses : learner -> sample array -> float * float
 val symmetry_loss : learner -> sample array -> float * float
 (** [symmetry_loss l samples] is [(policy, value)]: how far [l]'s networks
     are from mirror-symmetric at the observations of [samples]. For the
-    policy it is the mean, over [flips] [g], samples [o] and both move
-    components, of the square of [mean (flip_obs g o) - flip_act g (mean o)];
+    policy it is the mean, over [flips] [g], samples [o] and every
+    policy output, of the square of [mean (flip_obs g o) - flip_act g (mean o)];
     for the value, of [value (flip_obs g o) - value o]. [0.] for networks
     that are exactly symmetric. [(nan, nan)] if [samples] is empty. *)
 
@@ -169,6 +226,6 @@ val write : out_channel -> agent -> unit
 (** [write oc ag] writes [ag]'s networks and [log_std] to [oc] as text. *)
 
 val read : Scanf.Scanning.in_channel -> agent
-(** [read ic] reads back an agent written by [write].
+(** [read ic] reads back an agent written by [write], V1 or V2.
     Raises [Failure] or [Scanf.Scan_failure] if [ic] does not hold one, or
     if its widths break the representation invariant. *)

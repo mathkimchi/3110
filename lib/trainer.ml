@@ -58,11 +58,11 @@ type log = { mutable steps : step list; mutable count : int }
 let recorder rng ag log : (module Strategy.S) =
   (module struct
     let decide w e =
-      let obs = Ppo.observe w e in
+      let obs = Ppo.observation ag w e in
       let act, logp = Ppo.act rng ag obs in
       log.steps <- { obs; act; logp; value = Ppo.value ag obs; reward = 0. } :: log.steps;
       log.count <- log.count + 1;
-      Strategy.move Vec2d.{ x = act.(0); y = act.(1) }
+      Ppo.to_action act
   end)
 
 let samples ~bootstrap log =
@@ -119,7 +119,7 @@ let play_ppo ?(on_step = fun _ _ -> ()) rng ~time_limit ~hider ~hunter w =
   let bootstrap agent pick =
     match (o, agent) with
     | Game.Hiders_win, Some ag ->
-        Ppo.value ag (Ppo.observe (Game.world final) (List.hd (pick (Game.world final))))
+        Ppo.value ag (Ppo.observation ag (Game.world final) (List.hd (pick (Game.world final))))
     | _ -> 0.
   in
   ( o,

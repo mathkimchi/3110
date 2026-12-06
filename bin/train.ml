@@ -1,4 +1,4 @@
-(* Training runner: plays rounds on the default map in a window at --speed
+(* Training runner: plays rounds on the --map map in a window at --speed
    times real time (the speed buttons or > and < in the window change it),
    each from random start positions, trains the PPO sides every --batch
    rounds, prints the running win rate and graphs each batch's win rate in
@@ -14,7 +14,11 @@ let hunter_ppo = ref true
 let speed = ref 1.
 let out = ref None
 let input = ref None
+let hider_in = ref None
+let hunter_in = ref None
 let python = ref None
+let classic = ref false
+let upgrade = ref false
 
 let positive name set x =
   if x <= 0 then raise (Arg.Bad (name ^ " must be greater than 0"));
@@ -65,17 +69,38 @@ let speclist =
       Arg.String (fun f -> input := Some f),
       " file saved by --out to start the PPO sides from, e.g. --in=nn.txt \
        (default: fresh networks)" );
+    ( "--hider-in",
+      Arg.String (fun f -> hider_in := Some f),
+      " file to take the hider network from instead of --in" );
+    ( "--hunter-in",
+      Arg.String (fun f -> hunter_in := Some f),
+      " file to take the hunter network from instead of --in" );
     ( "--python",
       Arg.String (fun c -> python := Some c),
       " command that runs python/ppo_torch.py, the PyTorch trainer, e.g. \
        --python=python3 for a python that has torch (default: uv run \
        --quiet if uv is installed, else python3)" );
+    ( "--map",
+      Arg.Symbol ([ "blocks"; "classic" ], fun s -> classic := s = "classic"),
+      " the map to train on: blocks (the default) or classic, the original one \
+       without blocks" );
+    ( "--upgrade",
+      Arg.Set upgrade,
+      " turn the V1 (pre-blocks) networks loaded into V2 networks whose best \
+       moves are the same but that can see the blocks (and, for the hider, \
+       grab), and learn from there" );
   ]
 
 let usage =
   "train [--rounds=N] [--time=SECONDS] [--seed=N] [--hider=ppo|greedy] \
    [--hunter=ppo|greedy] [--speed=X] [--batch=N] [--out=FILE] [--in=FILE] \
-   [--python=CMD]"
+   [--hider-in=FILE] [--hunter-in=FILE] [--python=CMD] [--map=blocks|classic] \
+   [--upgrade]"
+
+(* the file each side's network comes from, if any *)
+let hider_file () = if !hider_in <> None then !hider_in else !input
+let hunter_file () = if !hunter_in <> None then !hunter_in else !input
+let any_input () = List.find_opt Option.is_some [ !input; !hider_in; !hunter_in ] |> Option.join
 
 let outcome_name = function
   | Game.Hiders_win -> "hiders win "
@@ -248,32 +273,50 @@ let fail msg =
   exit 2
 
 (* the agent a side starts from: [None] if it is greedy, otherwise the one in
-   [loaded] or a fresh one *)
+   [loaded] (upgraded to V2 if --upgrade) or a fresh one for --map: V1 on the
+   classic map, V2 on the block map, where only the hider can grab *)
 let start_agent rng name ~ppo ~loaded =
+  let grab = name = "hider" in
   match (ppo, loaded) with
   | false, None -> None
   | false, Some _ ->
       Printf.printf "note: %s is greedy, ignoring its network in --in\n" name;
       None
-  | true, Some ag -> Some ag
+  | true, Some ag -> (
+      match (!upgrade, Ppo.version ag) with
+      | true, Ppo.V1 ->
+          Printf.printf "upgraded the %s network to V2\n" name;
+          Some (Ppo.upgrade ~grab rng ag)
+      | true, Ppo.V2 ->
+          Printf.printf "note: the %s network is already V2, nothing to upgrade\n" name;
+          Some ag
+      | false, Ppo.V1 when not !classic ->
+          Printf.printf
+            "note: the %s network is V1, so it cannot see blocks or grab; add \
+             --upgrade to teach it\n"
+            name;
+          Some ag
+      | false, _ -> Some ag)
   | true, None ->
-      if !input <> None then
-        Printf.printf "note: --in has no %s network, starting it fresh\n" name;
-      Some (Ppo.init rng)
+      if (if grab then hider_file () else hunter_file ()) <> None then
+        Printf.printf "note: the file has no %s network, starting it fresh\n" name;
+      if !classic then Some (Ppo.init rng) else Some (Ppo.init ~version:Ppo.V2 ~grab rng)
 
 let () =
   Arg.parse (Arg.align speclist)
     (fun a -> raise (Arg.Bad ("unexpected argument " ^ a)))
     usage;
+  if !upgrade && any_input () = None then fail "--upgrade needs --in, --hider-in or --hunter-in";
   (try
      Trainer.check_files ~hider_ppo:!hider_ppo ~hunter_ppo:!hunter_ppo ~out:!out
-       ~input:!input
+       ~input:(any_input ())
    with Invalid_argument m -> fail m);
+  (* every file named, loaded once each, so a bad one fails right away *)
+  let files = List.sort_uniq compare (List.filter_map Fun.id [ !input; !hider_in; !hunter_in ]) in
   let loaded =
-    match !input with
-    | None -> None
-    | Some f -> (
-        try Some (Weights.load f) with Sys_error m | Failure m -> fail m)
+    List.map
+      (fun f -> (f, try Weights.load f with Sys_error m | Failure m -> fail m))
+      files
   in
   let seed =
     match !seed with
@@ -285,12 +328,16 @@ let () =
   (* the options as given on the command line, so the run can be repeated *)
   Printf.printf
     "train --rounds=%d --time=%g --seed=%d --hider=%s --hunter=%s --speed=%g \
-     --batch=%d%s%s  (dt %g s)\n\
+     --batch=%d%s%s%s%s --map=%s%s  (dt %g s)\n\
      %!"
     !rounds !time_limit seed (side_name !hider_ppo) (side_name !hunter_ppo) !speed !batch
-    (file_opt "out" !out) (file_opt "in" !input) Trainer.dt;
-  Option.iter
-    (fun (w : Weights.t) -> Printf.printf "loaded %s (saved by a run with --seed=%d)\n" (Option.get !input) w.seed)
+    (file_opt "out" !out) (file_opt "in" !input) (file_opt "hider-in" !hider_in)
+    (file_opt "hunter-in" !hunter_in)
+    (if !classic then "classic" else "blocks")
+    (if !upgrade then " --upgrade" else "")
+    Trainer.dt;
+  List.iter
+    (fun (f, (w : Weights.t)) -> Printf.printf "loaded %s (saved by a run with --seed=%d)\n" f w.seed)
     loaded;
   (* the PyTorch process that does the updates; started before the window
      so a missing torch fails fast *)
@@ -307,12 +354,16 @@ let () =
   Raylib.set_exit_key Raylib.Key.Q;
   let sprites = Display.load_sprites () in
   let rng = Random.State.make [| seed |] in
-  let from_file f = Option.bind loaded f in
+  let from_file file pick =
+    Option.bind file (fun f -> pick (List.assoc f loaded : Weights.t))
+  in
   let hider =
-    start_agent rng "hider" ~ppo:!hider_ppo ~loaded:(from_file (fun w -> w.hider))
+    start_agent rng "hider" ~ppo:!hider_ppo
+      ~loaded:(from_file (hider_file ()) (fun w -> w.hider))
   in
   let hunter =
-    start_agent rng "hunter" ~ppo:!hunter_ppo ~loaded:(from_file (fun w -> w.hunter))
+    start_agent rng "hunter" ~ppo:!hunter_ppo
+      ~loaded:(from_file (hunter_file ()) (fun w -> w.hunter))
   in
   let hider = Option.map Ppo.learner hider and hunter = Option.map Ppo.learner hunter in
   (* [hider_xp] and [hunter_xp] are the experience since the last update,
@@ -322,7 +373,7 @@ let () =
       wall_total =
     if i > !rounds then (hider, hunter, tally, game_total, wall_total)
     else
-      let w = Spawn.randomize rng World.default in
+      let w = Spawn.randomize rng (if !classic then World.classic else World.default) in
       let t0 = Unix.gettimeofday () in
       let o, secs, (ex : Trainer.experience) =
         Trainer.play_ppo

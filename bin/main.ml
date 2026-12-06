@@ -51,9 +51,7 @@ let usage = "game [--time=SECONDS] [--ai=FILE] [--play=hider|hunter] [--map=bloc
    policy, without the random noise it trained with *)
 let ai_player ag : (module Strategy.S) =
   (module struct
-    let decide w e =
-      let a = Ppo.mean ag (Ppo.observe w e) in
-      Strategy.move Vec2d.{ x = a.(0); y = a.(1) }
+    let decide w e = Ppo.best_action ag (Ppo.observation ag w e)
   end)
 
 (* the --ai model, loaded before the window opens so a bad file fails right
@@ -87,8 +85,10 @@ let classic_map (model : Weights.t option) =
   match (!map, model) with
   | Some c, _ -> c
   | None, None -> false
-  (* every model so far is from before blocks *)
-  | None, Some _ -> true
+  | None, Some w ->
+      List.exists
+        (fun ag -> Ppo.version ag = Ppo.V1)
+        (Option.to_list w.hider @ Option.to_list w.hunter)
 
 let () =
   Arg.parse speclist
