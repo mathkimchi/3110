@@ -18,6 +18,22 @@ dune exec bin/main.exe
 dune exec bin/main.exe -- --time=30
 ```
 
+You play the hider with W/A/S/D or the arrow keys, against a greedy hunter.
+To play against an AI trained by `train.exe` instead, give `--ai` a file saved
+with `--out`. `--play` picks your side (default hider); the AI plays the other
+side with its trained network, or greedily if the file has none for that side.
+Playing does not need PyTorch.
+
+```sh
+# you hide from the trained hunter
+dune exec bin/main.exe -- --ai=models/2026-11-27-2000-rounds-seed-42.txt
+# you hunt the trained hider
+dune exec bin/main.exe -- --ai=models/2026-11-27-2000-rounds-seed-42.txt --play=hunter
+```
+
+`models/2026-11-27-2000-rounds-seed-42.txt` is a trained hider and hunter
+saved from a 2000-round run with `--seed=42`.
+
 In the game, press R to restart the round and Q to quit.
 
 To run the trainer, run:
@@ -62,9 +78,14 @@ the sides that were PPO. `--out` and `--in` need at least one PPO side.
 
 The trainer shows each round in a window. `--speed` sets how many game
 seconds pass per real second (default 1); `--speed=0` or `--speed=inf` runs
-as fast as possible. While it runs, `>` and `<` in the window step the speed
-through 1x, 5x, 20x and as fast as possible. Closing the window (or pressing
-Q) quits right away without saving.
+as fast as possible. While it runs, click the **1x 5x 20x max** buttons at
+the top of the window, or press `>` and `<`, to change the speed.
+
+The STATS panel graphs who won each batch of `--batch` rounds: hunters in
+red, hiders in green, oldest batch on the left. Closing the window (or
+pressing Q) during training quits right away without saving. When training
+ends, the results are saved first and the window stays open on the last
+round and the final graph until you close it.
 
 ```sh
 dune exec bin/train.exe -- --speed=5

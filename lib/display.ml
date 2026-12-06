@@ -101,6 +101,8 @@ let fit_camera () =
       ((win_h -. (canvas_h *. zoom)) /. 2.)
   in
   Raylib.Camera2D.create offset (Raylib.Vector2.zero ()) 0. zoom
+
+let to_canvas v = Raylib.get_screen_to_world_2d v (fit_camera ())
 let ink = Raylib.Color.create 0 0 128 255 (* navy, like the overlay text *)
 
 (* [draw_stats lines] writes [lines] down the STATS panel, one per row. *)
@@ -109,7 +111,7 @@ let draw_stats lines =
     (fun i line -> Raylib.draw_text line 64 (248 + (34 * i)) 24 ink)
     lines
 
-let draw sprites g outcome =
+let draw ?(extra = fun () -> ()) sprites g outcome =
   Raylib.begin_drawing ();
   Raylib.clear_background Raylib.Color.raywhite;
   Raylib.begin_mode_2d (fit_camera ());
@@ -119,5 +121,6 @@ let draw sprites g outcome =
   let time_text = Printf.sprintf "Time: %.1f" (Game.time_left g) in
   let status_text = "Status: " ^ string_of_outcome outcome in
   draw_stats [ time_text; status_text ];
+  extra ();
   Raylib.end_mode_2d ();
   Raylib.end_drawing ()
