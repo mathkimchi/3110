@@ -157,7 +157,59 @@ let draw_menu buttons titles error =
       let _, _, _, r = List.nth buttons (List.length buttons - 1) in
       text m label_x (Raylib.Rectangle.y r +. 72.) font error_color)
     error;
-  text "Enter or Start to play, Q to quit" label_x (box_y +. box_size -. 40.) font ink
+  text "Enter or Start to play, H for help, Q to quit" label_x
+    (box_y +. box_size -. 40.) font ink
+
+(* the help: each line's indent from [label_x], its text, and whether it is
+   a heading; [None] is a blank line *)
+let help_lines =
+  [
+    Some (0., "How to play", true);
+    None;
+    Some (0., "Hider (cactus): stay away from the hunter", false);
+    Some (24., "until the time runs out.", false);
+    Some (0., "Hunter (camel): touch the hider before", false);
+    Some (24., "the time runs out.", false);
+    None;
+    Some (0., "Keys", true);
+    None;
+  ]
+
+(* each key and what it does, one line per row *)
+let help_keys =
+  [
+    ("W A S D / arrows", [ "move" ]);
+    ("Space (hold)", [ "hider: grab a block next to you"; "and carry it as a shield" ]);
+    ("P", [ "pause / resume" ]);
+    ("R", [ "restart the round" ]);
+    ("M", [ "back to the menu" ]);
+    ("H", [ "show / hide this help" ]);
+    ("Q", [ "quit" ]);
+  ]
+
+let draw_help () =
+  Raylib.draw_rectangle_rec
+    (Raylib.Rectangle.create box_x box_y box_size box_size)
+    (Raylib.Color.create 255 255 255 235);
+  let y = ref (box_y +. 40.) in
+  List.iter
+    (function
+      | None -> y := !y +. 14.
+      | Some (indent, s, heading) ->
+          let size = if heading then 36 else font in
+          text s (label_x +. indent) !y size ink;
+          y := !y +. float size +. 12.)
+    help_lines;
+  List.iter
+    (fun (key, lines) ->
+      text key label_x !y font ink;
+      List.iter
+        (fun l ->
+          text l (label_x +. 260.) !y font ink;
+          y := !y +. 32.)
+        lines)
+    help_keys;
+  text "H to close" label_x (box_y +. box_size -. 40.) font ink
 
 (* [model_of opps c] is the loaded model of [c.ai] *)
 let model_of opps c =
@@ -181,13 +233,18 @@ let run sprites start =
         ({ start with ai = None }, Some (Printf.sprintf "cannot load %s: %s" f m))
     | _ -> (start, None)
   in
-  let rec loop c error =
+  let rec loop ?(help = false) c error =
     if Raylib.window_should_close () then None
     else begin
       let buttons, titles = layout opps c in
       Display.draw
-        ~extra:(fun () -> draw_menu buttons titles error)
+        ~extra:(fun () ->
+          if help then draw_help () else draw_menu buttons titles error)
         sprites (preview opps c) Game.Ongoing;
+      let help_pressed = Raylib.is_key_pressed Raylib.Key.H in
+      if help then loop ~help:(not help_pressed) c error
+      else if help_pressed then loop ~help:true c error
+      else
       let clicked =
         if Raylib.is_mouse_button_pressed Raylib.MouseButton.Left then
           let p = Display.to_canvas (Raylib.get_mouse_position ()) in

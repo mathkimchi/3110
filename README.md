@@ -31,6 +31,8 @@ Click a button in each row, then **Start** (or press Enter):
 
 In the game, the STATS panel shows the opponent. Press R to restart the
 round, P to pause or resume, M to go back to the menu, and Q to quit.
+Press H, in the menu or the game, to show or hide the help: how to play and
+every key. The round does not move while the help shows.
 
 The block map has four sand-colored **blocks**, one in each quadrant. As
 the hider, hold **Space** next to a block (within 4 units) to grab it: it

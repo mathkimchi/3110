@@ -19,20 +19,20 @@ let draw_paused () =
   Raylib.draw_text label (868 - (w / 2)) 522 60 ink
 
 (* one iteration per frame; once the game is over the world stops changing,
-   and while [paused] (P) it does not move. [start] is the game as it began,
-   which R goes back to. [true] if M asked for the menu, [false] if the
-   window was closed. [hud] draws on top *)
-let rec loop sprites hud start g outcome paused =
+   and while [paused] (P) or [help] (H) shows it does not move. [start] is
+   the game as it began, which R goes back to. [true] if M asked for the
+   menu, [false] if the window was closed. [hud] draws on top *)
+let rec loop ?(help = false) sprites hud start g outcome paused =
   if Raylib.window_should_close () then false
   else begin
     let g, outcome =
-      if outcome = Game.Ongoing && not paused then
+      if outcome = Game.Ongoing && not paused && not help then
         Game.step g (Raylib.get_frame_time ())
       else (g, outcome)
     in
     let extra () =
       hud ();
-      if paused then draw_paused ()
+      if help then Menu.draw_help () else if paused then draw_paused ()
     in
     Display.draw ~extra sprites g outcome;
     (* Raylib reads the keyboard while drawing; the strategies only remember
@@ -41,6 +41,9 @@ let rec loop sprites hud start g outcome paused =
     if Raylib.is_key_pressed Raylib.Key.M then true
     else if Raylib.is_key_pressed Raylib.Key.R then
       loop sprites hud start start Game.Ongoing false
+    else if Raylib.is_key_pressed Raylib.Key.H then
+      loop ~help:(not help) sprites hud start g outcome paused
+    else if help then loop ~help sprites hud start g outcome paused
     else
       let paused = paused <> Raylib.is_key_pressed Raylib.Key.P in
       loop sprites hud start g outcome paused
