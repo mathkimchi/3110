@@ -47,6 +47,8 @@ trained on the block map (V2, 7 inputs) play the block map.
 
 The game version from before blocks is tagged `v1-classic`.
 
+In the game, press R to restart the round and Q to quit.
+
 To run the trainer, run:
 
 ```sh

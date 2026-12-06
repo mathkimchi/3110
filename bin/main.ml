@@ -3,15 +3,19 @@ open Hideseek
 
 
 
-(* one iteration per frame; once the game is over the world stops changing *)
-let rec loop sprites g  outcome =
+(* one iteration per frame; once the game is over the world stops changing.
+   [start] is the game as it began, which R goes back to *)
+let rec loop sprites start g outcome =
   if not (Raylib.window_should_close ()) then begin
     let g, outcome =
       if outcome = Game.Ongoing then Game.step g (Raylib.get_frame_time ())
       else (g, outcome)
     in
     Display.draw sprites g outcome;
-    loop sprites g outcome
+    (* Raylib reads the keyboard while drawing; the strategies keep no memory
+       between moves, so going back to [start] is a fresh round *)
+    if Raylib.is_key_pressed Raylib.Key.R then loop sprites start start Game.Ongoing
+    else loop sprites start g outcome
   end
 
 (* seconds the hiders must survive; settable with --time *)
@@ -104,6 +108,6 @@ let () =
   (* both maps are [ hider 0; hunter 1 ]: the keyboard drives the side
      --play names and [opponent] the other *)
   let g = Game.init ~time_limit:!time_limit world strategies in
-  loop sprites g Game.Ongoing;
+  loop sprites g g Game.Ongoing;
     Display.unload_sprites sprites; (*asset images*)
   Raylib.close_window ()
