@@ -47,13 +47,6 @@ let speclist =
 
 let usage = "game [--time=SECONDS] [--ai=FILE] [--play=hider|hunter] [--map=blocks|classic]"
 
-(* [ai_player ag] moves the way agent [ag] thinks is best: the mean of its
-   policy, without the random noise it trained with *)
-let ai_player ag : (module Strategy.S) =
-  (module struct
-    let decide w e = Ppo.best_action ag (Ppo.observation ag w e)
-  end)
-
 (* the --ai model, loaded before the window opens so a bad file fails right
    away *)
 let model () =
@@ -73,7 +66,7 @@ let opponent (model : Weights.t option) side : (module Strategy.S) =
   | None -> (module Greedy_strategy)
   | Some w -> (
       match if side = "hunter" then w.hunter else w.hider with
-      | Some ag -> ai_player ag
+      | Some ag -> Trainer.best_player ag
       | None ->
           Printf.printf "note: %s has no %s network, so the greedy AI plays it\n%!"
             (Option.get !ai_file) side;

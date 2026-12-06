@@ -86,13 +86,48 @@ let policy_sizes ~grab = function
 
 let value_sizes v = [ obs_width v; 16; 16; 16; 1 ]
 
-let init ?(version = V1) ?(grab = false) rng =
+let init_plain ~version ~grab rng =
   if version = V1 && grab then invalid_arg "Ppo.init: a V1 agent cannot grab";
   {
     policy = Mlp.init rng (policy_sizes ~grab version);
     value = Mlp.init rng (value_sizes version);
     log_std = [| 0.; 0. |];
   }
+
+let hold_bonus = 6.
+
+(* Wires the last unit of each hidden layer into a path that is on only
+   while the holding flag (input 6) is 1: holding -> unit 1 -> unit 2 ->
+   grab logit, adding [strength] to the logit while holding and nothing
+   otherwise. Those units no longer affect the move. *)
+let encourage_holding ?(strength = hold_bonus) ag =
+  match (Mlp.sizes ag.policy, Mlp.params ag.policy) with
+  | [ 7; h1; h2; 3 ], [ w1; b1; w2; b2; w3; b3 ] ->
+      let k1 = h1 - 1 and k2 = h2 - 1 and gain = 3. in
+      for i = 0 to 6 do
+        w1.((i * h1) + k1) <- (if i = 6 then gain else 0.)
+      done;
+      b1.(k1) <- 0.;
+      for i = 0 to h1 - 1 do
+        w2.((i * h2) + k2) <- (if i = k1 then gain else 0.)
+      done;
+      for j = 0 to h2 - 1 do
+        if j <> k2 then w2.((k1 * h2) + j) <- 0.
+      done;
+      b2.(k2) <- 0.;
+      (* the path's output when holding is tanh (gain * tanh gain) *)
+      w3.(k2 * 3) <- 0.;
+      w3.((k2 * 3) + 1) <- 0.;
+      w3.((k2 * 3) + 2) <- strength /. tanh (gain *. tanh gain);
+      { ag with policy = Mlp.with_params ag.policy [ w1; b1; w2; b2; w3; b3 ] }
+  | _ -> invalid_arg "Ppo.encourage_holding: not a V2 agent that grabs"
+
+let init ?(version = V1) ?(grab = false) rng =
+  let ag = init_plain ~version ~grab rng in
+  if grab then encourage_holding ag else ag
+
+let noise ag = Array.map exp ag.log_std
+let reset_noise ag = { ag with log_std = [| 0.; 0. |] }
 
 let version ag = if List.hd (Mlp.sizes ag.policy) = 4 then V1 else V2
 let last l = List.nth l (List.length l - 1)
@@ -115,7 +150,8 @@ let upgrade ?(grab = false) rng ag =
   in
   (* exploration starts over at a fresh agent's level: a trained agent's
      small noise would keep it repeating moves that suited the old map *)
-  { policy; value = Mlp.widen rng ag.value (value_sizes V2); log_std = [| 0.; 0. |] }
+  let up = { policy; value = Mlp.widen rng ag.value (value_sizes V2); log_std = [| 0.; 0. |] } in
+  if grab then encourage_holding up else up
 
 (* ---------- symmetry ---------- *)
 

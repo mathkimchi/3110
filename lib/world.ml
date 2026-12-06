@@ -43,8 +43,9 @@ let border =
     rect (size -. thick) 0. thick size; (* right *)
   ]
 
-(* the hunter is slower so a careful hider can outrun it *)
-let speed = function Entity.Hider -> 120. | Entity.Hunter -> 90.
+(* the hunter is slightly faster, so a hider cannot just outrun it forever:
+   it has to use walls and blocks *)
+let speed = function Entity.Hider -> 120. | Entity.Hunter -> 126.
 
 let entity id role x y : Entity.t =
   { id; role; pos = Vec2d.{ x; y }; size = 20.; speed = speed role; alive = true }

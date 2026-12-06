@@ -22,7 +22,7 @@ You play the hider with W/A/S/D or the arrow keys, against a greedy hunter.
 
 The default map has four sand-colored **blocks**, one in each quadrant. As
 the hider, hold **Space** next to a block (within 4 units) to grab it: it
-moves with you as a shield while you keep Space held, and you move at 0.6x
+moves with you as a shield while you keep Space held, and you move at 0.85x
 speed. Let go of Space to drop it. Blocks stop hunters, but only touching
 the hider's own body catches it. `--map=classic` plays the original map
 without blocks.
@@ -104,6 +104,18 @@ dune exec bin/train.exe -- --in=models/2026-11-27-2000-rounds-seed-42.txt \
 dune exec bin/train.exe -- --hider-in=blocks.txt \
   --hunter-in=models/2026-11-27-2000-rounds-seed-42.txt --upgrade \
   --speed=inf --rounds=1000 --out=blocks2.txt
+```
+
+`--shield-bonus=X` pays the hider `X` times its usual survival reward extra
+(and takes it from the hunter) for every step a block lies across the line
+between them, to reward hiding behind blocks and carrying them as shields.
+`--encourage-holding` rewires a loaded hider so that once it holds a block it
+tends to keep holding it. `--checkpoint-every=N` also saves every N rounds,
+and every batch is logged as a CSV row (`--log=FILE`). To score a saved model
+without training it:
+
+```sh
+dune exec bin/eval.exe -- --ai=models/blocks-shield.txt --rounds=100
 ```
 
 The trainer shows each round in a window. `--speed` sets how many game

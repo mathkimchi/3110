@@ -11,7 +11,7 @@ type t
     how much game time has passed. *)
 
 val carry_factor : float
-(** [0.6]: a hider carrying a block moves at this times its speed. *)
+(** [0.85]: a hider carrying a block moves at this times its speed. *)
 
 val reach : float
 (** [4.]: how far a block's edge may be from a hider's hitbox for the hider

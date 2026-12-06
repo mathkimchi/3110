@@ -4,9 +4,11 @@
 val dt : float
 (** The fixed step every training round uses: [1. /. 20.] seconds. *)
 
-val play : Game.t -> Game.outcome * float
+val play : ?on_step:(Game.t -> Game.outcome -> unit) -> Game.t -> Game.outcome * float
 (** [play g] steps [g] by [dt] until the outcome is not [Ongoing], and is that
-    outcome with how many game seconds passed. Never [Ongoing]. *)
+    outcome with how many game seconds passed. Never [Ongoing]. After every
+    step, [on_step g o] (default: does nothing) is called with the game and
+    outcome after that step. *)
 
 type tally
 (** How many rounds each side has won so far. *)
@@ -40,6 +42,12 @@ val survival_reward : Entity.role -> float
     [Hunter], so a hider's return is [1 - gamma^n] after surviving [n] more
     steps. *)
 
+val shielded : World.t -> bool
+(** [shielded w] is whether some block of [w], carried or not, lies across
+    the straight line from the center of the first living hider of [w] to
+    the center of some living hunter (crossing its inside, not just
+    touching its edge). [false] if no hider is alive. *)
+
 type experience = { hider : Ppo.sample array; hunter : Ppo.sample array }
 (** The steps each PPO side took in a round, in order, with advantages and
     returns from [Ppo.gae ~gamma:(Ppo.gamma ~dt) ~lambda:(Ppo.lambda ~dt)]. A side
@@ -47,6 +55,7 @@ type experience = { hider : Ppo.sample array; hunter : Ppo.sample array }
 
 val play_ppo :
   ?on_step:(Game.t -> Game.outcome -> unit) ->
+  ?shield:float ->
   Random.State.t ->
   time_limit:float ->
   hider:Ppo.agent option ->
@@ -57,7 +66,9 @@ val play_ppo :
     [play]. The hider is driven by agent [hider] (sampling its moves with
     [rng]) or, if [None], by [Greedy_strategy]; likewise the hunter. Each
     step a PPO side moves in earns it [survival_reward] if the hider is
-    still alive after it. A catch ends a side's returns at [0.]; running
+    still alive after it, times [1. +. shield] if the world after it is
+    [shielded] ([shield] defaults to [0.]: no bonus; the hunter loses what
+    the hider gains, so the game stays zero-sum). A catch ends a side's returns at [0.]; running
     out of time bootstraps them from that side's value of the final world
     (see [Ppo.gae]). Is [(outcome, seconds, experience)].
     After every step, [on_step g o] (default: does nothing) is called with
@@ -85,3 +96,39 @@ val faster : float -> float
 val slower : float -> float
 (** [slower s] is the fastest of [speeds] below [s], or [s] if there is
     none. *)
+
+(** {2 Watching rounds} *)
+
+type watch
+(** Counts, over the rounds it watched, how many steps passed, how many of
+    them ended with some hider carrying a block, how many ended [shielded],
+    and how many grabs there
+    were (steps where some hider carries a block after a step where none
+    did). *)
+
+val watch : unit -> watch
+(** [watch ()] has watched nothing yet. *)
+
+val start_round : watch -> unit
+(** [start_round w] tells [w] a new round starts: call it before the first
+    step of each round. *)
+
+val count_step : watch -> Game.t -> Game.outcome -> unit
+(** [count_step w g o] counts the step that left the game at [g]; usable as
+    [on_step]. *)
+
+val carry_rate : watch -> float
+(** [carry_rate w] is the fraction of watched steps that ended with some
+    hider carrying a block; [0.] if none were watched. *)
+
+val shield_rate : watch -> float
+(** [shield_rate w] is the fraction of watched steps that ended [shielded];
+    [0.] if none were watched. *)
+
+val grabs_per_round : watch -> float
+(** [grabs_per_round w] is the number of grabs per watched round; [0.] if
+    none were watched. *)
+
+val best_player : Ppo.agent -> (module Strategy.S)
+(** [best_player ag] plays the way [ag] thinks is best: [Ppo.best_action]
+    of what it sees, without exploration noise. *)

@@ -62,7 +62,7 @@ val block_size : float
 val classic : t
 (** The original map: a walled 400x400 arena with one wall in the middle and
     no blocks, the hider in the top-left and one hunter in the bottom-right.
-    The hunter (speed 90) is slower than the hider (speed 120). *)
+    The hunter (speed 126) is slightly faster than the hider (speed 120). *)
 
 val default : t
 (** The block map: the same arena and players as [classic], but the middle

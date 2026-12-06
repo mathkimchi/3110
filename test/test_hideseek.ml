@@ -315,10 +315,11 @@ let world_tests =
     ids_test "hunters" [ 1 ] (World.hunters w);
     ids_test "entities_by_role Hider" [ 0; 2 ] (World.entities_by_role w Entity.Hider);
     ids_test "no hunters" [] (World.hunters (World.init ~walls:[] ~entities:[ h0 ]));
-    ( "default hunter is slower than the hider" >:: fun _ ->
+    ( "default hunter is slightly faster than the hider" >:: fun _ ->
       let w = World.default in
       let hider = List.hd (World.hiders w) and hunter = List.hd (World.hunters w) in
-      assert_bool "hunter speed < hider speed" (hunter.speed < hider.speed) );
+      assert_equal ~cmp:feq ~printer:string_of_float 120. hider.speed;
+      assert_equal ~cmp:feq ~printer:string_of_float 126. hunter.speed );
   ]
 
 (* ---------- Strategy ---------- *)
@@ -851,6 +852,17 @@ let ppo_round ?(time_limit = 2.) ~hider ~hunter () =
     ~hunter:(if hunter then ag 2 else None)
     World.default
 
+(* [World.default] with its hider's top-left corner at [hider] and its
+   hunter's at [hunter] *)
+let shield_world (hx, hy) (ux, uy) =
+  World.with_entities World.default
+    (List.map
+       (fun (e : Entity.t) ->
+         match e.role with
+         | Hider -> { e with pos = Vec2d.{ x = hx; y = hy } }
+         | Hunter -> { e with pos = Vec2d.{ x = ux; y = uy } })
+       (World.entities World.default))
+
 let check ~h ~u ~out ~input () =
   Trainer.check_files ~hider_ppo:h ~hunter_ppo:u ~out ~input
 
@@ -906,6 +918,44 @@ let trainer_ppo_tests =
       assert_floats
         (Array.map (fun (s : Ppo.sample) -> s.ret) e1.hider)
         (Array.map (fun (s : Ppo.sample) -> s.ret) e2.hider) );
+    (* World.default's top-left block covers x and y 85-115; size-20
+       players at these corners have centers 10 further on *)
+    ( "shielded: block on the line between them" >:: fun _ ->
+      assert_bool "shielded" (Trainer.shielded (shield_world (90., 30.) (90., 150.))) );
+    ( "shielded: clear line" >:: fun _ ->
+      assert_bool "not shielded"
+        (not (Trainer.shielded (shield_world (90., 30.) (150., 30.)))) );
+    ( "shielded: line only touching a block's edge" >:: fun _ ->
+      (* centers at x = 115, the block's right edge *)
+      assert_bool "not shielded"
+        (not (Trainer.shielded (shield_world (105., 30.) (105., 150.)))) );
+    ( "shielded: a carried block counts" >:: fun _ ->
+      let w = shield_world (90., 30.) (90., 150.) in
+      let w = World.with_carrying w [ { hider = 0; block = 0 } ] in
+      assert_bool "shielded" (Trainer.shielded w) );
+    ( "shielded: dead hider is not" >:: fun _ ->
+      let w = shield_world (90., 30.) (90., 150.) in
+      let w =
+        World.with_entities w
+          (List.map
+             (fun (e : Entity.t) -> if e.role = Hider then { e with alive = false } else e)
+             (World.entities w))
+      in
+      assert_bool "not shielded" (not (Trainer.shielded w)) );
+    ( "play_ppo shield bonus raises the hider's returns, same moves" >:: fun _ ->
+      let w = shield_world (90., 30.) (90., 150.) in
+      let round shield =
+        Trainer.play_ppo ~shield (Random.State.make [| 0 |]) ~time_limit:1.
+          ~hider:(Some (Ppo.init ~version:V2 ~grab:true (Random.State.make [| 1 |])))
+          ~hunter:None w
+      in
+      let _, s0, e0 = round 0. and _, s1, e1 = round 1. in
+      assert_equal ~cmp:feq s0 s1;
+      assert_floats
+        (Array.map (fun (s : Ppo.sample) -> s.obs.(0)) e0.hider)
+        (Array.map (fun (s : Ppo.sample) -> s.obs.(0)) e1.hider);
+      assert_bool "first return higher with the bonus" (e1.hider.(0).ret > e0.hider.(0).ret +. 1e-6)
+    );
     ( "play_ppo calls on_step once per step" >:: fun _ ->
       let calls = ref 0 and last = ref Game.Ongoing in
       let o, _, _ =
@@ -1080,8 +1130,9 @@ let block_tests =
       let w = play (lone (mk 0. 0.) [ r 12. 0. 10. 10. ]) [ doing ~grab:true right ] 1 in
       let w = play w [ doing right ] 1 in
       assert_equal None (World.held_block w 0);
-      assert_equal ~cmp:feq ~printer:string_of_float 18. (block_x w 0);
-      assert_pos ~x:8. ~y:0. (nth_entity w 0) );
+      let carried = 10. *. Game.carry_factor in
+      assert_equal ~cmp:feq ~printer:string_of_float (12. +. carried) (block_x w 0);
+      assert_pos ~x:(2. +. carried) ~y:0. (nth_entity w 0) );
     ( "a carried block stops the hider at a wall" >:: fun _ ->
       let w = World.init ~walls:[ r 40. (-50.) 20. 100. ] ~entities:[ mk 0. 0. ] in
       let w = play (with_blocks [ r 12. 0. 10. 10. ] w) [ doing ~grab:true right ] 5 in
@@ -1321,15 +1372,38 @@ let ppo_v2_tests =
           let o4 = Array.sub o7 0 4 in
           let m = Ppo.mean up o7 in
           assert_floats (Ppo.mean old o4) (Array.sub m 0 2);
-          assert_equal ~cmp:feq ~printer:string_of_float (-2.) m.(2);
+          let want = if o7.(6) = 1. then -2. +. Ppo.hold_bonus else -2. in
+          assert_equal ~cmp:feq ~printer:string_of_float want m.(2);
           assert_equal ~cmp:feq ~printer:string_of_float (Ppo.value old o4) (Ppo.value up o7))
         [ [| 0.1; 0.2; 0.3; 0.4; 0.5; -0.5; 1. |]; [| -0.4; 0.3; 0.; 0.2; 0.1; 0.1; 0. |] ] );
     ( "upgrade resets the exploration noise to std 1" >:: fun _ ->
       (* at the mean move, the move's log density is -log(2 pi) - sum log_std *)
-      let up = upgraded () and o = Array.make 7 0.1 in
+      let up = upgraded () and o = [| 0.1; 0.1; 0.1; 0.1; 0.1; 0.1; 0. |] in
       let m = Ppo.mean up o in
       let l = Ppo.action_log_prob up o [| m.(0); m.(1); 0. |] -. log (1. -. (1. /. (1. +. exp 2.))) in
       assert_equal ~cmp:feq ~printer:string_of_float (-.log (2. *. Float.pi)) l );
+    ( "encourage_holding adds the bonus only while holding, moves unchanged" >:: fun _ ->
+      let ag = Ppo.init ~version:Ppo.V2 ~grab:true (Random.State.make [| 3 |]) in
+      let ag2 = Ppo.encourage_holding ~strength:2. ag in
+      let o0 = [| 0.2; -0.1; 0.3; 0.05; -0.4; 0.2; 0. |] in
+      let o1 = Array.append (Array.sub o0 0 6) [| 1. |] in
+      let m0 = Ppo.mean ag o0 and m0' = Ppo.mean ag2 o0 in
+      assert_floats m0 m0';
+      let m1 = Ppo.mean ag o1 and m1' = Ppo.mean ag2 o1 in
+      assert_floats (Array.sub m1 0 2) (Array.sub m1' 0 2);
+      (* ag already has the default bonus on the same path; ag2 has 2 *)
+      assert_equal ~cmp:feq ~printer:string_of_float (m1.(2) -. Ppo.hold_bonus +. 2.) m1'.(2) );
+    ( "a fresh V2 hider keeps holding but rarely starts" >:: fun _ ->
+      let ag = Ppo.init ~version:Ppo.V2 ~grab:true (Random.State.make [| 3 |]) in
+      let o0 = [| 0.2; -0.1; 0.3; 0.05; -0.4; 0.2; 0. |] in
+      let o1 = Array.append (Array.sub o0 0 6) [| 1. |] in
+      (* other units see the holding flag too through random weights, so
+         only about [hold_bonus] *)
+      let jump = (Ppo.mean ag o1).(2) -. (Ppo.mean ag o0).(2) in
+      assert_bool (Printf.sprintf "jump %f" jump) (Float.abs (jump -. Ppo.hold_bonus) < 0.5) );
+    ( "encourage_holding rejects agents that cannot grab" >:: fun _ ->
+      assert_raises (Invalid_argument "Ppo.encourage_holding: not a V2 agent that grabs") (fun () ->
+          Ppo.encourage_holding (Ppo.init ~version:Ppo.V2 (Random.State.make [| 1 |]))) );
     ( "upgrade rejects a V2 agent" >:: fun _ ->
       assert_raises (Invalid_argument "Ppo.upgrade: agent is already V2") (fun () ->
           Ppo.upgrade (Random.State.make [| 1 |]) (v2_hider ())) );
@@ -1365,7 +1439,9 @@ let ppo_v2_tests =
       assert_vec ~x:1. ~y:2. a.dir;
       assert_bool "no grab entry" (not (Ppo.to_action [| 1.; 2. |]).grab);
       assert_bool "upgraded hider does not grab at first"
-        (not (Ppo.best_action (upgraded ()) (Array.make 7 0.1)).grab) );
+        (not (Ppo.best_action (upgraded ()) [| 0.1; 0.1; 0.1; 0.1; 0.1; 0.1; 0. |]).grab);
+      assert_bool "but keeps holding once it holds"
+        (Ppo.best_action (upgraded ()) [| 0.1; 0.1; 0.1; 0.1; 0.1; 0.1; 1. |]).grab );
     ( "write then read a V2 agent" >:: fun _ ->
       let ag = upgraded () in
       with_temp (fun file ->
@@ -1439,6 +1515,12 @@ let ppo_v2_tests =
       assert_equal ~cmp:feq ~printer:string_of_float v' v );
   ]
 
+(* the hider of the trained model in models/, whose noise has shrunk *)
+let trained_hider () =
+  Option.get (Weights.load "../models/2026-11-27-2000-rounds-seed-42.txt").hider
+
+let models_noise () = Ppo.noise (trained_hider ())
+
 let trainer_v2_tests =
   [
     ( "play_ppo with a V2 hider on the block map" >:: fun _ ->
@@ -1453,6 +1535,45 @@ let trainer_v2_tests =
           assert_equal 3 (Array.length s.act))
         ex.hider;
       Array.iter (fun (s : Ppo.sample) -> assert_equal 2 (Array.length s.act)) ex.hunter );
+    ( "noise of a fresh agent is 1, reset_noise brings it back" >:: fun _ ->
+      assert_floats [| 1.; 1. |] (Ppo.noise (v1_agent ()));
+      let m = models_noise () in
+      assert_bool "a trained model's noise is below 1" (m.(0) < 1. && m.(1) < 1.) );
+    ( "reset_noise keeps the mean move and value" >:: fun _ ->
+      let ag = trained_hider () in
+      let ag' = Ppo.reset_noise ag and o = [| 0.1; 0.2; 0.3; 0.4 |] in
+      assert_floats [| 1.; 1. |] (Ppo.noise ag');
+      assert_floats (Ppo.mean ag o) (Ppo.mean ag' o);
+      assert_equal ~cmp:feq (Ppo.value ag o) (Ppo.value ag' o) );
+    ( "watch counts steps, carrying and grabs" >:: fun _ ->
+      let wt = Trainer.watch () in
+      let w0 = with_blocks [ r 12. 0. 10. 10. ] (World.init ~walls:[] ~entities:[ mk 0. 0. ]) in
+      let g = ref (Game.init ~time_limit:long w0 [ doing ~grab:true Vec2d.zero ]) in
+      Trainer.start_round wt;
+      for _ = 1 to 3 do
+        let g', o = Game.step !g dt in
+        g := g';
+        Trainer.count_step wt g' o
+      done;
+      assert_equal ~cmp:feq ~printer:string_of_float 1. (Trainer.carry_rate wt);
+      assert_equal ~cmp:feq ~printer:string_of_float 1. (Trainer.grabs_per_round wt) );
+    ( "an empty watch reports 0" >:: fun _ ->
+      let wt = Trainer.watch () in
+      assert_equal 0. (Trainer.carry_rate wt);
+      assert_equal 0. (Trainer.grabs_per_round wt) );
+    ( "play calls on_step every step" >:: fun _ ->
+      let n = ref 0 in
+      let g = Game.init ~time_limit:(3. *. Trainer.dt) (World.init ~walls:[] ~entities:[ mk 0. 0. ]) [ stay ] in
+      let _ = Trainer.play ~on_step:(fun _ _ -> incr n) g in
+      assert_equal ~printer:string_of_int 4 !n );
+    ( "best_player plays the best action" >:: fun _ ->
+      let ag = upgraded () in
+      let module P = (val Trainer.best_player ag) in
+      let hider = List.hd (World.entities block_world) in
+      let a = P.decide block_world hider in
+      let b = Ppo.best_action ag (Ppo.observe_v2 block_world hider) in
+      assert_vec ~x:b.dir.x ~y:b.dir.y a.dir;
+      assert_equal b.grab a.grab );
     ( "V1 agents still play the classic map" >:: fun _ ->
       let o, _, ex =
         Trainer.play_ppo (Random.State.make [| 0 |]) ~time_limit:2. ~hider:(Some (v1_agent ()))

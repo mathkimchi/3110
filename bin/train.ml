@@ -19,6 +19,11 @@ let hunter_in = ref None
 let python = ref None
 let classic = ref false
 let upgrade = ref false
+let reset_noise = ref false
+let log = ref None
+let encourage = ref false
+let checkpoint = ref None
+let shield = ref 0.
 
 let positive name set x =
   if x <= 0 then raise (Arg.Bad (name ^ " must be greater than 0"));
@@ -89,13 +94,42 @@ let speclist =
       " turn the V1 (pre-blocks) networks loaded into V2 networks whose best \
        moves are the same but that can see the blocks (and, for the hider, \
        grab), and learn from there" );
+    ( "--reset-noise",
+      Arg.Set reset_noise,
+      " start the loaded networks' exploration noise over at a fresh network's \
+       level (std 1), e.g. when the game changed since they were trained" );
+    ( "--log",
+      Arg.String (fun f -> log := Some f),
+      " CSV file to write one row per batch to (default: \
+       logs/train-DATE-TIME-seedN.csv)" );
+    ( "--encourage-holding",
+      Arg.Set encourage,
+      " rewire the loaded V2 hider so that once it holds a block it tends to \
+       keep holding it (see Ppo.encourage_holding); fresh and upgraded hiders \
+       start that way already" );
+    ( "--checkpoint-every",
+      Arg.Int (positive "--checkpoint-every" (fun n -> checkpoint := Some n)),
+      " also save the networks every N rounds, next to --out as \
+       FILE.roundN.txt, e.g. to keep the best one when the sides keep \
+       trading the lead" );
+    ( "--shield-bonus",
+      Arg.Float
+        (fun x ->
+          if Float.is_nan x || x < 0. then raise (Arg.Bad "--shield-bonus must be 0 or more");
+          shield := x),
+      " pay the hider this much extra survival reward (and take it from the        hunter) for each step a block lies between them, e.g. --shield-bonus=0.5        for 1.5x reward while shielded (default 0: none)" );
   ]
 
 let usage =
   "train [--rounds=N] [--time=SECONDS] [--seed=N] [--hider=ppo|greedy] \
    [--hunter=ppo|greedy] [--speed=X] [--batch=N] [--out=FILE] [--in=FILE] \
    [--hider-in=FILE] [--hunter-in=FILE] [--python=CMD] [--map=blocks|classic] \
-   [--upgrade]"
+   [--upgrade] [--reset-noise] [--log=FILE] [--encourage-holding] \
+   [--checkpoint-every=N] [--shield-bonus=X]"
+
+(* [checkpoint_name out n] is where the checkpoint after round [n] of a run
+   saving to [out] goes: [out] without its extension, then .roundN.txt *)
+let checkpoint_name out n = Printf.sprintf "%s.round%d.txt" (Filename.remove_extension out) n
 
 (* the file each side's network comes from, if any *)
 let hider_file () = if !hider_in <> None then !hider_in else !input
@@ -172,8 +206,28 @@ let gy = 420.
 let gw = 280.
 let gh = 340.
 
+(* the most points the graph draws: drawing one per batch would make each
+   frame slower as training goes on, until drawing sets the training speed *)
+let max_points = 100
+
+(* [graph_points rates] is [rates] if it has at most [max_points] entries,
+   else [max_points] averages of consecutive runs of [rates], in order *)
+let graph_points rates =
+  let n = List.length rates in
+  if n <= max_points then rates
+  else
+    let a = Array.of_list rates in
+    List.init max_points (fun k ->
+        let lo = k * n / max_points and hi = (k + 1) * n / max_points in
+        let sum = ref 0. in
+        for i = lo to hi - 1 do
+          sum := !sum +. a.(i)
+        done;
+        !sum /. float (hi - lo))
+
 (* [draw_graph ()] graphs [win_rates] in the STATS panel: one point per
-   batch, oldest at the left, hunters in red and hiders in green *)
+   batch (or per run of batches, past [max_points] of them), oldest at the
+   left, hunters in red and hiders in green *)
 let draw_graph () =
   let y_of r = gy +. (gh *. (1. -. r)) in
   text "Win rate per batch" 64. 340. ink;
@@ -187,7 +241,7 @@ let draw_graph () =
   List.iter
     (fun r -> text_left_of (Printf.sprintf "%.0f%%" (100. *. r)) gx (y_of r -. 10.) ink)
     [ 1.; 0.5; 0. ];
-  match List.rev !win_rates with
+  match graph_points (List.rev !win_rates) with
   | [] -> text "no batches yet" (gx +. 70.) (y_of 0.5 -. 30.) ink
   | rates ->
       let n = List.length rates in
@@ -283,6 +337,7 @@ let start_agent rng name ~ppo ~loaded =
       Printf.printf "note: %s is greedy, ignoring its network in --in\n" name;
       None
   | true, Some ag -> (
+      let ag = if !reset_noise then Ppo.reset_noise ag else ag in
       match (!upgrade, Ppo.version ag) with
       | true, Ppo.V1 ->
           Printf.printf "upgraded the %s network to V2\n" name;
@@ -290,6 +345,9 @@ let start_agent rng name ~ppo ~loaded =
       | true, Ppo.V2 ->
           Printf.printf "note: the %s network is already V2, nothing to upgrade\n" name;
           Some ag
+      | false, Ppo.V2 when !encourage && Ppo.grabs ag ->
+          Printf.printf "rewired the %s network to keep holding blocks\n" name;
+          Some (Ppo.encourage_holding ag)
       | false, Ppo.V1 when not !classic ->
           Printf.printf
             "note: the %s network is V1, so it cannot see blocks or grab; add \
@@ -307,6 +365,7 @@ let () =
     (fun a -> raise (Arg.Bad ("unexpected argument " ^ a)))
     usage;
   if !upgrade && any_input () = None then fail "--upgrade needs --in, --hider-in or --hunter-in";
+  if !checkpoint <> None && !out = None then fail "--checkpoint-every needs --out";
   (try
      Trainer.check_files ~hider_ppo:!hider_ppo ~hunter_ppo:!hunter_ppo ~out:!out
        ~input:(any_input ())
@@ -328,14 +387,14 @@ let () =
   (* the options as given on the command line, so the run can be repeated *)
   Printf.printf
     "train --rounds=%d --time=%g --seed=%d --hider=%s --hunter=%s --speed=%g \
-     --batch=%d%s%s%s%s --map=%s%s  (dt %g s)\n\
+     --batch=%d%s%s%s%s --map=%s%s --shield-bonus=%g  (dt %g s)\n\
      %!"
     !rounds !time_limit seed (side_name !hider_ppo) (side_name !hunter_ppo) !speed !batch
     (file_opt "out" !out) (file_opt "in" !input) (file_opt "hider-in" !hider_in)
     (file_opt "hunter-in" !hunter_in)
     (if !classic then "classic" else "blocks")
     (if !upgrade then " --upgrade" else "")
-    Trainer.dt;
+    !shield Trainer.dt;
   List.iter
     (fun (f, (w : Weights.t)) -> Printf.printf "loaded %s (saved by a run with --seed=%d)\n" f w.seed)
     loaded;
@@ -366,6 +425,46 @@ let () =
       ~loaded:(from_file (hunter_file ()) (fun w -> w.hunter))
   in
   let hider = Option.map Ppo.learner hider and hunter = Option.map Ppo.learner hunter in
+  (* the CSV log: one row per batch, after its update *)
+  let log_file =
+    match !log with
+    | Some f -> f
+    | None ->
+        let t = Unix.localtime (Unix.time ()) in
+        (try Unix.mkdir "logs" 0o755 with Unix.Unix_error (Unix.EEXIST, _, _) -> ());
+        Printf.sprintf "logs/train-%04d%02d%02d-%02d%02d%02d-seed%d.csv" (t.tm_year + 1900)
+          (t.tm_mon + 1) t.tm_mday t.tm_hour t.tm_min t.tm_sec seed
+  in
+  let log_oc = try open_out log_file with Sys_error m -> fail m in
+  Printf.fprintf log_oc "# %s (seed %d)\n" (String.concat " " (Array.to_list Sys.argv)) seed;
+  let side name =
+    List.map (fun c -> name ^ "_" ^ c)
+      [ "policy_loss"; "value_loss"; "asym_policy"; "asym_value"; "noise_x"; "noise_y" ]
+  in
+  output_string log_oc
+    (String.concat ","
+       ([
+          "round"; "batch_rounds"; "hider_win_rate"; "hunter_win_rate"; "avg_survival_s";
+          "carry_rate"; "grabs_per_round"; "hider_grab_asks"; "shield_rate";
+        ]
+       @ side "hider" @ side "hunter" @ [ "update_s"; "wall_s" ])
+    ^ "\n");
+  let log_row cols =
+    output_string log_oc (String.concat "," cols ^ "\n");
+    flush log_oc
+  in
+  Printf.printf "logging every batch to %s\n%!" log_file;
+  let f4 = Printf.sprintf "%.4f" in
+  let opt f = function Some x -> f x | None -> "" in
+  (* a side's losses and exploration noise after an update, or blanks *)
+  let side_cols = function
+    | Some (l, (p, v), (sp, sv)) ->
+        let n = Ppo.noise (Ppo.agent l) in
+        List.map f4 [ p; v; sp; sv; n.(0); n.(1) ]
+    | None -> List.init 6 (fun _ -> "")
+  in
+  let run_start = Unix.gettimeofday () in
+  let batch_watch = ref (Trainer.watch ()) in
   (* [hider_xp] and [hunter_xp] are the experience since the last update,
      [survived] the lengths of the rounds since then and [batch_tally] who
      won them *)
@@ -375,10 +474,14 @@ let () =
     else
       let w = Spawn.randomize rng (if !classic then World.classic else World.default) in
       let t0 = Unix.gettimeofday () in
+      Trainer.start_round !batch_watch;
+      let show = show sprites t0 !time_limit in
       let o, secs, (ex : Trainer.experience) =
         Trainer.play_ppo
-          ~on_step:(show sprites t0 !time_limit)
-          rng ~time_limit:!time_limit
+          ~on_step:(fun g o ->
+            Trainer.count_step !batch_watch g o;
+            show g o)
+          ~shield:!shield rng ~time_limit:!time_limit
           ~hider:(Option.map Ppo.agent hider) ~hunter:(Option.map Ppo.agent hunter) w
       in
       let wall = Unix.gettimeofday () -. t0 in
@@ -422,6 +525,44 @@ let () =
           report "hider" hider_u;
           report "hunter" hunter_u
         end;
+        let update_s = Unix.gettimeofday () -. t0 in
+        let watch = !batch_watch in
+        Printf.printf
+          "  hider carried a block %.1f%% of steps, %.2f grabs per round, shielded %.1f%% of steps\n%!"
+          (pct (Trainer.carry_rate watch)) (Trainer.grabs_per_round watch)
+          (pct (Trainer.shield_rate watch));
+        (* the share of hider decisions that asked to grab *)
+        let grab_asks =
+          match Array.concat hider_xp with
+          | [||] -> None
+          | s when Array.length s.(0).Ppo.act = 3 ->
+              Some
+                (Array.fold_left (fun acc (x : Ppo.sample) -> acc +. x.act.(2)) 0. s
+                /. float (Array.length s))
+          | _ -> None
+        in
+        log_row
+          ([
+             string_of_int i;
+             string_of_int n;
+             f4 (Trainer.hider_rate batch_tally);
+             f4 (Trainer.hunter_rate batch_tally);
+             f4 (List.fold_left ( +. ) 0. survived /. float n);
+             f4 (Trainer.carry_rate watch);
+             f4 (Trainer.grabs_per_round watch);
+             opt f4 grab_asks;
+             f4 (Trainer.shield_rate watch);
+           ]
+          @ side_cols hider_u @ side_cols hunter_u
+          @ [ f4 update_s; f4 (Unix.gettimeofday () -. run_start) ]);
+        batch_watch := Trainer.watch ();
+        (match (!checkpoint, !out) with
+        | Some every, Some f when i mod every = 0 && i < !rounds ->
+            let file = checkpoint_name f i in
+            Weights.save file
+              { seed; hider = Option.map Ppo.agent hider; hunter = Option.map Ppo.agent hunter };
+            Printf.printf "  checkpoint: %s\n%!" file
+        | _ -> ());
         loop (i + 1) hider hunter [] [] [] Trainer.empty tally (game_total +. secs)
           (wall_total +. wall)
       end
@@ -441,6 +582,8 @@ let () =
     (pct (Trainer.hunter_rate tally))
     (game_total /. float (Trainer.rounds tally))
     (speedup ~game:game_total ~wall:wall_total);
+  close_out log_oc;
+  Printf.printf "log: %s\n" log_file;
   Option.iter Torch_backend.stop backend;
   (match !out with
   | Some f ->

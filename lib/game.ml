@@ -2,7 +2,7 @@
 
 type outcome = Hunters_win | Hiders_win | Ongoing
 
-let carry_factor = 0.6
+let carry_factor = 0.85
 let reach = 4.
 
 (* true if [e] overlaps any living hunter; only bodies count, never a

@@ -85,14 +85,38 @@ val init : ?version:version -> ?grab:bool -> Random.State.t -> agent
     with a grab output if [grab] (default [false]), weights drawn from [rng]
     and standard deviation [1.]: 4-5-5-2 / 4-16-16-16-1 for [V1],
     7-16-16-2 (or -3) / 7-16-16-16-1 for [V2]. [init rng] draws exactly
-    what it did before V2 existed.
+    what it did before V2 existed. A grabbing agent starts with
+    [encourage_holding] applied.
     Raises [Invalid_argument] if [grab] is true for a [V1] agent. *)
+
+val hold_bonus : float
+(** [6.], what [encourage_holding] adds to the grab logit by default. *)
+
+val encourage_holding : ?strength:float -> agent -> agent
+(** [encourage_holding ~strength ag] is [ag] with the last unit of each
+    hidden layer of its policy rewired into a path that adds [strength]
+    (default [hold_bonus]) to the grab logit while the holding flag of the
+    observation is [1.] and nothing while it is [0.]: an agent that holds a
+    block then tends to keep holding it, so carrying for a while can happen
+    by chance and be learned. Those two units no longer affect the move;
+    everything else is unchanged.
+    Raises [Invalid_argument] if [ag] is not a V2 agent that grabs. *)
 
 val version : agent -> version
 (** [version ag] is [V1] if [ag]'s networks take 4 inputs, else [V2]. *)
 
 val grabs : agent -> bool
 (** [grabs ag] is whether [ag]'s policy has a grab output. *)
+
+val noise : agent -> float array
+(** [noise ag] is the standard deviation of [ag]'s exploration noise on the
+    x and y of its move: [exp log_std]. A fresh agent has [[| 1.; 1. |]];
+    it usually shrinks as the agent trains. *)
+
+val reset_noise : agent -> agent
+(** [reset_noise ag] is [ag] with its exploration noise back to a fresh
+    agent's ([noise] [[| 1.; 1. |]]); its mean moves and values are
+    unchanged. *)
 
 val upgrade : ?grab:bool -> Random.State.t -> agent -> agent
 (** [upgrade ~grab rng ag] is V1 agent [ag] as a V2 agent whose mean move
@@ -101,7 +125,8 @@ val upgrade : ?grab:bool -> Random.State.t -> agent -> agent
     like a fresh agent's, so it tries new moves on the new map (see [Mlp.widen]; new weights into new hidden units are drawn
     from [rng]). If [grab] (default [false]) it gets a grab output whose
     weights are [0.] and whose bias is [-2.], so it grabs with probability
-    about 0.12 at first.
+    about 0.12 at first, and [encourage_holding] is applied, so it keeps
+    holding with probability about 0.98 a step once it holds a block.
     Raises [Invalid_argument] if [ag] is already V2. *)
 
 val observe : World.t -> Entity.t -> float array
