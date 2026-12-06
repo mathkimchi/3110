@@ -18,6 +18,8 @@ dune exec bin/main.exe
 dune exec bin/main.exe -- --time=30
 ```
 
+In the game, press R to restart the round and Q to quit.
+
 To run the trainer, run:
 
 ```sh
