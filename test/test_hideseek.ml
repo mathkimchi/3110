@@ -1004,8 +1004,40 @@ let speed_tests =
     check "slower 0.5x stays 0.5x" Trainer.slower 0.5 0.5;
   ]
 
+(* ---------- Physics.shift (several parts, whole path) ---------- *)
+
+let r x y w h = Rect.{ pos = v x y; w; h }
+
+let assert_shift ~x ~y got = assert_vec ~x ~y got
+
+let shift_tests =
+  [
+    ( "one part, no obstacles: the whole move" >:: fun _ ->
+      assert_shift ~x:10. ~y:(-4.) (Physics.shift [ (r 0. 0. 10. 10., []) ] (v 10. (-4.))) );
+    ( "the shape stops when its second part hits" >:: fun _ ->
+      (* body 0..10, carried block 12..22, wall from 25: the block stops it *)
+      let wall = r 25. 0. 5. 50. in
+      assert_shift ~x:3. ~y:0.
+        (Physics.shift [ (r 0. 0. 10. 10., []); (r 12. 0. 10. 10., [ wall ]) ] (v 10. 0.)) );
+    ( "each part only checks its own obstacles" >:: fun _ ->
+      let wall = r 25. 0. 5. 50. in
+      assert_shift ~x:10. ~y:0.
+        (Physics.shift [ (r 0. 0. 10. 10., [ wall ]); (r 12. 0. 2. 10., []) ] (v 10. 0.)) );
+    ( "a fast move cannot skip a thin wall" >:: fun _ ->
+      assert_shift ~x:40. ~y:0.
+        (Physics.shift [ (r 0. 0. 10. 10., [ r 50. 0. 1. 10. ]) ] (v 100. 0.)) );
+    ( "an obstacle already overlapped is ignored" >:: fun _ ->
+      assert_shift ~x:10. ~y:0.
+        (Physics.shift [ (r 0. 0. 10. 10., [ r 5. 0. 10. 10. ]) ] (v 10. 0.)) );
+    ( "slides along the other axis" >:: fun _ ->
+      assert_shift ~x:0. ~y:5.
+        (Physics.shift [ (r 0. 0. 10. 10., [ r 10. 0. 5. 50. ]) ] (v 5. 5.)) );
+    ( "displacement scales speed by factor" >:: fun _ ->
+      assert_vec ~x:6. ~y:0. (Physics.displacement (mk 0. 0.) ~factor:0.6 right dt) );
+  ]
+
 let suite =
-  "hideseek" >::: [ "vec2d" >::: vec2d_tests; "rect" >::: rect_tests; "physics" >::: physics_tests; "game" >::: game_tests;
+  "hideseek" >::: [ "vec2d" >::: vec2d_tests; "rect" >::: rect_tests; "physics" >::: physics_tests; "game" >::: game_tests; "shift" >::: shift_tests;
     "timer" >::: timer_tests; "display" >::: display_tests;
     "world" >::: world_tests; "strategy" >::: strategy_tests;
     "spawn" >::: spawn_tests; "trainer" >::: trainer_tests;
