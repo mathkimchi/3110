@@ -40,3 +40,13 @@ val write : out_channel -> t -> unit
 val read : Scanf.Scanning.in_channel -> t
 (** [read ic] reads back one network written by [write].
     Raises [Failure] or [Scanf.Scan_failure] if [ic] does not hold one. *)
+
+val widen : Random.State.t -> t -> int list -> t
+(** [widen rng n sizes] is [n] with layer widths [sizes] that computes the
+    same outputs as [n] on [n]'s inputs, whatever the new inputs are: the
+    first entries of its input and output are [n]'s. Old weights are copied;
+    weights from new inputs or new hidden units into old units are [0.];
+    weights into new hidden units are drawn like [init] does using [rng], so
+    they can still learn; weights into new outputs and new biases are [0.].
+    Raises [Invalid_argument] if [sizes] has a different length than
+    [sizes n] or any entry is smaller. *)

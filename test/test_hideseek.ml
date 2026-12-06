@@ -1036,8 +1036,31 @@ let shift_tests =
       assert_vec ~x:6. ~y:0. (Physics.displacement (mk 0. 0.) ~factor:0.6 right dt) );
   ]
 
+(* ---------- Mlp.widen ---------- *)
+
+let widen_tests =
+  [
+    ( "widen computes the same outputs, whatever the new inputs" >:: fun _ ->
+      let n = Mlp.init (Random.State.make [| 1 |]) [ 4; 5; 5; 2 ] in
+      let n' = Mlp.widen (Random.State.make [| 2 |]) n [ 7; 16; 16; 3 ] in
+      assert_equal [ 7; 16; 16; 3 ] (Mlp.sizes n');
+      let x = [| 0.3; -0.2; 0.1; 0.45 |] in
+      let x' = Array.append x [| 0.9; -0.7; 1. |] in
+      let y = Mlp.forward n x and y' = Mlp.forward n' x' in
+      assert_floats y (Array.sub y' 0 2);
+      assert_equal ~cmp:feq 0. y'.(2) );
+    ( "widen rejects a smaller layer" >:: fun _ ->
+      let n = Mlp.init (Random.State.make [| 1 |]) [ 4; 5; 2 ] in
+      assert_raises (Invalid_argument "Mlp.widen: new widths must be as many and no smaller")
+        (fun () -> Mlp.widen (Random.State.make [| 1 |]) n [ 4; 4; 2 ]) );
+    ( "widen rejects a different depth" >:: fun _ ->
+      let n = Mlp.init (Random.State.make [| 1 |]) [ 4; 5; 2 ] in
+      assert_raises (Invalid_argument "Mlp.widen: new widths must be as many and no smaller")
+        (fun () -> Mlp.widen (Random.State.make [| 1 |]) n [ 4; 5; 5; 2 ]) );
+  ]
+
 let suite =
-  "hideseek" >::: [ "vec2d" >::: vec2d_tests; "rect" >::: rect_tests; "physics" >::: physics_tests; "game" >::: game_tests; "shift" >::: shift_tests;
+  "hideseek" >::: [ "vec2d" >::: vec2d_tests; "rect" >::: rect_tests; "physics" >::: physics_tests; "game" >::: game_tests; "shift" >::: shift_tests; "widen" >::: widen_tests;
     "timer" >::: timer_tests; "display" >::: display_tests;
     "world" >::: world_tests; "strategy" >::: strategy_tests;
     "spawn" >::: spawn_tests; "trainer" >::: trainer_tests;
