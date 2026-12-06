@@ -12,22 +12,37 @@ let draw_hud opponent () =
   Raylib.draw_text "Opponent:" 64 316 24 ink;
   Raylib.draw_text opponent 64 350 20 ink
 
-(* one iteration per frame; once the game is over the world stops changing.
-   [start] is the game as it began, which R goes back to. [true] if M asked
-   for the menu, [false] if the window was closed. [hud] draws on top *)
-let rec loop sprites hud start g outcome =
+(* [draw_paused ()] writes "Paused" in the middle of the game box *)
+let draw_paused () =
+  let label = "Paused" in
+  let w = Raylib.measure_text label 60 in
+  Raylib.draw_text label (868 - (w / 2)) 522 60 ink
+
+(* one iteration per frame; once the game is over the world stops changing,
+   and while [paused] (P) it does not move. [start] is the game as it began,
+   which R goes back to. [true] if M asked for the menu, [false] if the
+   window was closed. [hud] draws on top *)
+let rec loop sprites hud start g outcome paused =
   if Raylib.window_should_close () then false
   else begin
     let g, outcome =
-      if outcome = Game.Ongoing then Game.step g (Raylib.get_frame_time ())
+      if outcome = Game.Ongoing && not paused then
+        Game.step g (Raylib.get_frame_time ())
       else (g, outcome)
     in
-    Display.draw ~extra:hud sprites g outcome;
+    let extra () =
+      hud ();
+      if paused then draw_paused ()
+    in
+    Display.draw ~extra sprites g outcome;
     (* Raylib reads the keyboard while drawing; the strategies keep no memory
        between moves, so going back to [start] is a fresh round *)
     if Raylib.is_key_pressed Raylib.Key.M then true
-    else if Raylib.is_key_pressed Raylib.Key.R then loop sprites hud start start Game.Ongoing
-    else loop sprites hud start g outcome
+    else if Raylib.is_key_pressed Raylib.Key.R then
+      loop sprites hud start start Game.Ongoing false
+    else
+      let paused = paused <> Raylib.is_key_pressed Raylib.Key.P in
+      loop sprites hud start g outcome paused
   end
 
 (* the menu's starting selections, which the flags change *)
@@ -99,7 +114,7 @@ let rec session sprites c =
         | None -> "Greedy"
         | Some f -> Filename.remove_extension (Filename.basename f)
       in
-      if loop sprites (draw_hud name) g g Game.Ongoing then session sprites c
+      if loop sprites (draw_hud name) g g Game.Ongoing false then session sprites c
 
 let () =
   Arg.parse speclist
