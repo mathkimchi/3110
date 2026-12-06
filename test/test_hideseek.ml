@@ -1033,7 +1033,7 @@ let weights_tests =
       with_temp (fun file ->
           let h = Ppo.init (Random.State.make [| 1 |])
           and u = Ppo.init (Random.State.make [| 2 |]) in
-          Weights.save file { seed = 42; hider = Some h; hunter = Some u };
+          Weights.save file { seed = 42; repeat = 1; hider = Some h; hunter = Some u };
           let w = Weights.load file in
           assert_equal ~printer:string_of_int 42 w.seed;
           assert_bool "hider" (same_agent h (Option.get w.hider));
@@ -1041,7 +1041,7 @@ let weights_tests =
     ( "save then load, hunter only" >:: fun _ ->
       with_temp (fun file ->
           let u = Ppo.init (Random.State.make [| 2 |]) in
-          Weights.save file { seed = 7; hider = None; hunter = Some u };
+          Weights.save file { seed = 7; repeat = 1; hider = None; hunter = Some u };
           let w = Weights.load file in
           assert_equal 7 w.seed;
           assert_bool "no hider" (w.hider = None);
@@ -1454,10 +1454,10 @@ let ppo_v2_tests =
       let jump = (Ppo.mean ag o1).(2) -. (Ppo.mean ag o0).(2) in
       assert_bool (Printf.sprintf "jump %f" jump) (Float.abs (jump -. Ppo.hold_bonus) < 0.5) );
     ( "encourage_holding rejects agents that cannot grab" >:: fun _ ->
-      assert_raises (Invalid_argument "Ppo.encourage_holding: not a V2 agent that grabs") (fun () ->
+      assert_raises (Invalid_argument "Ppo.encourage_holding: not a V2 or later agent that grabs") (fun () ->
           Ppo.encourage_holding (Ppo.init ~version:Ppo.V2 (Random.State.make [| 1 |]))) );
     ( "upgrade rejects a V2 agent" >:: fun _ ->
-      assert_raises (Invalid_argument "Ppo.upgrade: agent is already V2") (fun () ->
+      assert_raises (Invalid_argument "Ppo.upgrade: agent is already at that version or newer") (fun () ->
           Ppo.upgrade (Random.State.make [| 1 |]) (v2_hider ())) );
     ( "act grabs as 0 or 1, about sigmoid of the logit often" >:: fun _ ->
       let ag = upgraded () and rng = Random.State.make [| 3 |] in
@@ -1497,7 +1497,7 @@ let ppo_v2_tests =
     ( "write then read a V2 agent" >:: fun _ ->
       let ag = upgraded () in
       with_temp (fun file ->
-          Weights.save file { seed = 1; hider = Some ag; hunter = None };
+          Weights.save file { seed = 1; repeat = 1; hider = Some ag; hunter = None };
           let ag' = Option.get (Weights.load file).hider in
           assert_equal Ppo.V2 (Ppo.version ag');
           let o = [| 0.3; 0.6; 0.2; 0.9; 0.1; 0.1; 1. |] in
@@ -1704,8 +1704,731 @@ let rules_tests =
       assert_pos ~x:8.5 ~y:0. (carry Rules.current) );
   ]
 
+(* ---------- Pathfind ---------- *)
+
+(* a 20-unit entity's grid on [w] *)
+let grid20 w = Pathfind.for_entity w (mk ~size:20. 0. 0.)
+let classic_grid = grid20 World.classic
+
+(* every point of [ps] is free and each step to the next is clear *)
+let assert_walkable g ps =
+  List.iter (fun p -> assert_bool "point is free" (Pathfind.free g p)) ps;
+  let rec steps = function
+    | a :: (b :: _ as rest) ->
+        assert_bool "step is clear" (Pathfind.clear g a b);
+        steps rest
+    | _ -> ()
+  in
+  steps ps
+
+(* the classic map's middle wall (x 190-210, y 100-300) is between these *)
+let west = v 100. 200.
+let east = v 300. 200.
+
+let pathfind_tests =
+  [
+    ( "build rejects no obstacles" >:: fun _ ->
+      assert_raises (Invalid_argument "Pathfind.build: no obstacles") (fun () ->
+          Pathfind.build ~size:20. []) );
+    ( "free: open floor yes, overlapping a wall no, flush with it yes" >:: fun _ ->
+      assert_bool "open" (Pathfind.free classic_grid west);
+      assert_bool "in the wall" (not (Pathfind.free classic_grid (v 195. 200.)));
+      assert_bool "flush" (Pathfind.free classic_grid (v 180. 200.)) );
+    ( "clear: through the middle wall no, along it yes" >:: fun _ ->
+      assert_bool "through" (not (Pathfind.clear classic_grid west east));
+      assert_bool "flush along it" (Pathfind.clear classic_grid (v 180. 120.) (v 180. 280.));
+      assert_bool "open floor" (Pathfind.clear classic_grid (v 50. 50.) (v 350. 50.)) );
+    ( "clear: a box 1 unit too wide to pass a gap is stopped" >:: fun _ ->
+      (* a 21-wide box cannot pass between walls 20 apart *)
+      let g =
+        Pathfind.build ~size:21.
+          [ r 0. 0. 100. 10.; r 0. 90. 100. 10.; r 40. 10. 10. 30.; r 40. 60. 10. 30. ]
+      in
+      assert_bool "gap" (not (Pathfind.clear g (v 20. 50.) (v 80. 50.))) );
+    ( "path around the middle wall: walkable, ends near both points" >:: fun _ ->
+      match Pathfind.path classic_grid ~from:west ~to_:east with
+      | None -> assert_failure "no path"
+      | Some ps ->
+          assert_walkable classic_grid ps;
+          assert_bool "starts near west" (Vec2d.dist (List.hd ps) west <= 10.);
+          assert_bool "ends near east" (Vec2d.dist (List.nth ps (List.length ps - 1)) east <= 10.);
+          assert_bool "goes around the wall's end"
+            (List.exists (fun (p : Vec2d.t) -> p.y <= 90. || p.y >= 310.) ps) );
+    ( "distance around the wall: longer than straight, shorter than a detour" >:: fun _ ->
+      match Pathfind.distance classic_grid ~from:west ~to_:east with
+      | None -> assert_failure "no path"
+      | Some d ->
+          (* over an end of the wall: up to (180, 90), flat to (220, 90) so
+             the box clears the wall, and down; with 8-direction moves that
+             is 2 * (80 sqrt 2 + 30) + 40, about 326 *)
+          assert_bool (Printf.sprintf "%f" d) (d > 300. && d < 330.) );
+    ( "distance in the open is the straight distance" >:: fun _ ->
+      match Pathfind.distance classic_grid ~from:(v 50. 50.) ~to_:(v 150. 50.) with
+      | None -> assert_failure "no path"
+      | Some d -> assert_equal ~cmp:feq ~printer:string_of_float 100. d );
+    ( "no path into a closed room" >:: fun _ ->
+      let g =
+        Pathfind.build ~size:10.
+          [ r 0. 0. 200. 10.; r 0. 190. 200. 10.; r 0. 0. 10. 200.; r 190. 0. 10. 200.;
+            (* a room around (150, 150) *)
+            r 120. 120. 60. 5.; r 120. 175. 60. 5.; r 120. 120. 5. 60.; r 175. 120. 5. 60. ]
+      in
+      assert_equal None (Pathfind.path g ~from:(v 40. 40.) ~to_:(v 150. 150.));
+      assert_equal None (Pathfind.next_waypoint g ~from:(v 40. 40.) ~to_:(v 150. 150.)) );
+    ( "next_waypoint in the open is the target" >:: fun _ ->
+      assert_equal (Some (v 300. 50.))
+        (Pathfind.next_waypoint classic_grid ~from:(v 50. 50.) ~to_:(v 300. 50.)) );
+    ( "next_waypoint behind the wall is a clear point past its end" >:: fun _ ->
+      match Pathfind.next_waypoint classic_grid ~from:west ~to_:east with
+      | None -> assert_failure "no waypoint"
+      | Some p ->
+          assert_bool "clear from west" (Pathfind.clear classic_grid west p);
+          assert_bool "not the target" (p <> east);
+          (* the furthest visible point is past the wall's end *)
+          assert_bool "around an end" (p.y < 100. || p.y > 300.) );
+    ( "for_entity: blocks are obstacles, except the one carried" >:: fun _ ->
+      let w = World.default and e = List.hd (World.hiders World.default) in
+      (* the block centered on (100, 100) *)
+      assert_bool "block in the way" (not (Pathfind.free (Pathfind.for_entity w e) (v 100. 100.)));
+      let w = World.with_carrying w [ { hider = e.id; block = 0 } ] in
+      assert_bool "carried block ignored" (Pathfind.free (Pathfind.for_entity w e) (v 100. 100.)) );
+  ]
+
+(* ---------- Chase_strategy ---------- *)
+
+(* a 20-unit hider standing still with center [h] and a hunter with center
+   [u] on [w]'s walls and blocks, under the current rules *)
+let standoff w h u =
+  let at role id (c : Vec2d.t) = { (List.find (fun (e : Entity.t) -> e.role = role) (World.entities w)) with pos = v (c.x -. 10.) (c.y -. 10.); id } in
+  World.with_entities w [ at Entity.Hider 0 h; at Entity.Hunter 1 u ]
+
+let chase_outcome ?(time_limit = 10.) hunter w =
+  let g = Game.init ~time_limit w [ (module Strategy.Stay : Strategy.S); hunter ] in
+  fst (Trainer.play g)
+
+let chase_tests =
+  [
+    ( "direction: straight at a hider in the open, unit length" >:: fun _ ->
+      let w = standoff World.classic (v 300. 50.) (v 50. 50.) in
+      assert_vec ~x:1. ~y:0. (Chase_strategy.direction w (List.nth (World.entities w) 1)) );
+    ( "direction: around the middle wall, not into it" >:: fun _ ->
+      let w = standoff World.classic west east in
+      let d = Chase_strategy.direction w (List.nth (World.entities w) 1) in
+      assert_bool "has a vertical part" (Float.abs d.y > 0.3) );
+    ( "direction: a hider runs like the greedy one" >:: fun _ ->
+      let w = standoff World.classic west east in
+      let h = List.hd (World.entities w) in
+      assert_equal (Greedy_strategy.direction w h) (Chase_strategy.direction w h) );
+    ( "greedy gets stuck behind the middle wall, chase does not" >:: fun _ ->
+      let w = standoff World.classic west east in
+      assert_equal ~printer:string_of_outcome Game.Hiders_win
+        (chase_outcome (module Greedy_strategy) w);
+      assert_equal ~printer:string_of_outcome Game.Hunters_win
+        (chase_outcome (module Chase_strategy) w) );
+    ( "chase catches a still hider from 30 random block-map starts" >:: fun _ ->
+      List.iter
+        (fun seed ->
+          assert_equal ~msg:(string_of_int seed) ~printer:string_of_outcome Game.Hunters_win
+            (chase_outcome (module Chase_strategy) (spawn seed)))
+        (List.init 30 Fun.id) );
+  ]
+
+(* ---------- Ppo V3: wall sensors ---------- *)
+
+let v3_hider () = Ppo.init ~version:Ppo.V3 ~grab:true (Random.State.make [| 5 |])
+
+(* a 20-unit hider with center [c] on [w] *)
+let hider_centered w (c : Vec2d.t) =
+  let h = List.hd (World.hiders w) in
+  let h = { h with pos = v (c.x -. 10.) (c.y -. 10.) } in
+  (World.with_entities w (h :: World.hunters w), h)
+
+(* [w] mirrored by (sx, sy): its entities and blocks (its walls are already
+   symmetric on the maps used) *)
+let mirror_world (sx, sy) w =
+  let flip (p : Vec2d.t) size_x size_y =
+    v (if sx < 0. then 400. -. p.x -. size_x else p.x) (if sy < 0. then 400. -. p.y -. size_y else p.y)
+  in
+  let carrying = World.carrying w in
+  let w' =
+    World.with_entities w
+      (List.map (fun (e : Entity.t) -> { e with pos = flip e.pos e.size e.size }) (World.entities w))
+  in
+  let w' = World.with_blocks w' (List.map (fun (b : Rect.t) -> { b with pos = flip b.pos b.w b.h }) (World.blocks w)) in
+  World.with_carrying w' carrying
+
+let fixed_samples15 ag =
+  let rng = Random.State.make [| 13 |] in
+  let f () = Random.State.float rng 1. -. 0.5 in
+  Array.init 600 (fun _ ->
+      let obs = Array.init 15 (fun i -> if i = 6 then Float.round (f () +. 0.5) else f ()) in
+      let act, logp = Ppo.act rng ag obs in
+      { Ppo.obs; act; logp; adv = 3. *. f (); ret = f () +. 0.5 })
+
+let ppo_v3_tests =
+  [
+    ( "init V3: 15 inputs, version, grab" >:: fun _ ->
+      let ag = v3_hider () in
+      assert_equal Ppo.V3 (Ppo.version ag);
+      assert_bool "grabs" (Ppo.grabs ag);
+      assert_equal 3 (Array.length (Ppo.mean ag (Array.make 15 0.1))) );
+    ( "rays in the open hit the border; a block stops one" >:: fun _ ->
+      (* center (70, 100): the block centered on (100, 100) starts 15 to the east *)
+      let w, h = hider_centered World.default (v 70. 100.) in
+      let rs = Ppo.rays w h in
+      assert_equal ~cmp:feq ~printer:string_of_float (15. /. 400.) rs.(0);
+      (* N: top border's inside edge at y 20 *)
+      assert_equal ~cmp:feq ~printer:string_of_float (80. /. 400.) rs.(2);
+      (* W: left border at x 20 *)
+      assert_equal ~cmp:feq ~printer:string_of_float (50. /. 400.) rs.(4);
+      (* S: the horizontal wall at y 190 *)
+      assert_equal ~cmp:feq ~printer:string_of_float (90. /. 400.) rs.(6) );
+    ( "rays: diagonal distance is along the ray" >:: fun _ ->
+      (* NW from (60, 60) meets the corner region of the border at 40 * sqrt 2 *)
+      let w, h = hider_centered World.default (v 60. 60.) in
+      assert_equal ~cmp:feq ~printer:string_of_float (40. *. sqrt 2. /. 400.) (Ppo.rays w h).(3) );
+    ( "rays: a ray grazing a wall's edge goes past it" >:: fun _ ->
+      (* y = 60 is the top edge of the upper middle wall (y 60-160) *)
+      let w, h = hider_centered World.default (v 60. 60.) in
+      assert_equal ~cmp:feq ~printer:string_of_float (320. /. 400.) (Ppo.rays w h).(0) );
+    ( "rays: the carried block is not an obstacle" >:: fun _ ->
+      let w, h = hider_centered World.default (v 70. 100.) in
+      let w = World.with_carrying w [ { hider = h.id; block = 0 } ] in
+      (* past the block, on to the middle wall at x 190 *)
+      assert_equal ~cmp:feq ~printer:string_of_float (120. /. 400.) (Ppo.rays w h).(0) );
+    ( "rays: nothing in sight is capped at 1" >:: fun _ ->
+      let h = List.hd (World.entities ppo_world) in
+      assert_floats (Array.make 8 1.) (Ppo.rays ppo_world h) );
+    ( "ray_features of known rays" >:: fun _ ->
+      (* E NE N NW W SW S SE *)
+      assert_floats
+        [| (1. -. 5.) /. 2.; (7. -. 3.) /. 2.; 3.; 5.; 5.; (8. +. 2. -. 6. -. 4.) /. 4.; (8. +. 6. -. 2. -. 4.) /. 4.; (8. +. 4. -. 2. -. 6.) /. 4. |]
+        (Ppo.ray_features [| 1.; 2.; 3.; 4.; 5.; 6.; 7.; 8. |]) );
+    ( "observe_v3 is observe_v2 then the ray features" >:: fun _ ->
+      let w, h = hider_centered World.default (v 60. 100.) in
+      let o = Ppo.observe_v3 w h in
+      assert_equal 15 (Array.length o);
+      assert_floats (Ppo.observe_v2 w h) (Array.sub o 0 7);
+      assert_floats (Ppo.ray_features (Ppo.rays w h)) (Array.sub o 7 8);
+      assert_equal 15 (Array.length (Ppo.observation (v3_hider ()) w h)) );
+    ( "obs_signs of 15: positions, flag, then the ray signs" >:: fun _ ->
+      assert_floats
+        [| -1.; 1.; -1.; 1.; -1.; 1.; 1.; -1.; 1.; 1.; 1.; 1.; -1.; 1.; -1. |]
+        (Ppo.obs_signs (-1., 1.) 15);
+      assert_floats
+        [| 1.; -1.; 1.; -1.; 1.; -1.; 1.; 1.; -1.; 1.; 1.; 1.; 1.; -1.; -1. |]
+        (Ppo.obs_signs (1., -1.) 15) );
+    ( "observe_v3 of a mirrored world is the mirrored observation" >:: fun _ ->
+      for_all_spawns (fun seed w ->
+          List.iter
+            (fun g ->
+              let w' = mirror_world g w in
+              List.iter2
+                (fun e e' ->
+                  assert_equal ~msg:(string_of_int seed) ~cmp:float_arrays_eq ~printer:float_array_printer
+                    (Ppo.flip_obs g (Ppo.observe_v3 w e))
+                    (Ppo.observe_v3 w' e'))
+                (World.entities w) (World.entities w'))
+            Ppo.flips) );
+    ( "upgrade V2 to V3 plays and values exactly like the V2 agent" >:: fun _ ->
+      let old = v2_hider () in
+      let up = Ppo.upgrade ~target:Ppo.V3 (Random.State.make [| 9 |]) old in
+      assert_equal Ppo.V3 (Ppo.version up);
+      assert_bool "still grabs" (Ppo.grabs up);
+      assert_floats [| 1.; 1. |] (Ppo.noise up);
+      List.iter
+        (fun seed ->
+          let w = spawn seed in
+          let e = List.hd (World.entities w) in
+          assert_floats (Ppo.mean old (Ppo.observe_v2 w e)) (Ppo.mean up (Ppo.observe_v3 w e));
+          assert_equal ~cmp:feq ~printer:string_of_float
+            (Ppo.value old (Ppo.observe_v2 w e))
+            (Ppo.value up (Ppo.observe_v3 w e)))
+        (List.init 20 Fun.id) );
+    ( "upgrade V1 hunter to V3 keeps its moves and does not grab" >:: fun _ ->
+      let old = v1_agent () in
+      let up = Ppo.upgrade ~target:Ppo.V3 (Random.State.make [| 9 |]) old in
+      assert_bool "no grab" (not (Ppo.grabs up));
+      let w = spawn 3 in
+      let e = List.nth (World.entities w) 1 in
+      assert_floats (Ppo.mean old (Ppo.observe w e)) (Ppo.mean up (Ppo.observe_v3 w e)) );
+    ( "upgrade rejects a target that is not newer" >:: fun _ ->
+      let msg = Invalid_argument "Ppo.upgrade: agent is already at that version or newer" in
+      assert_raises msg (fun () -> Ppo.upgrade ~target:Ppo.V3 (Random.State.make [| 1 |]) (v3_hider ()));
+      assert_raises msg (fun () -> Ppo.upgrade ~target:Ppo.V2 (Random.State.make [| 1 |]) (v3_hider ())) );
+    ( "upgrade V1 to a grabbing V3: grab logit -2, plus hold_bonus while holding" >:: fun _ ->
+      let up = Ppo.upgrade ~grab:true ~target:Ppo.V3 (Random.State.make [| 9 |]) (v1_agent ()) in
+      assert_bool "grabs" (Ppo.grabs up);
+      let o holding = Array.init 15 (fun i -> if i = 6 then holding else 0.1 *. float i) in
+      assert_equal ~cmp:feq ~printer:string_of_float (-2.) (Ppo.mean up (o 0.)).(2);
+      assert_equal ~cmp:feq ~printer:string_of_float (-2. +. Ppo.hold_bonus) (Ppo.mean up (o 1.)).(2) );
+    ( "a V3 agent saves and loads back the same" >:: fun _ ->
+      with_temp (fun file ->
+          let ag = v3_hider () in
+          Weights.save file { seed = 1; repeat = 1; hider = Some ag; hunter = None };
+          let back = Option.get (Weights.load file).hider in
+          assert_equal Ppo.V3 (Ppo.version back);
+          let o = Array.init 15 (fun i -> 0.05 *. float i) in
+          assert_floats (Ppo.mean ag o) (Ppo.mean back o);
+          assert_equal ~cmp:feq (Ppo.value ag o) (Ppo.value back o)) );
+    torch "V3: PyTorch losses and asymmetry match the OCaml ones" (fun b ->
+      let ag = v3_hider () in
+      let s = fixed_samples15 ag in
+      let l = Ppo.update b (Random.State.make [| 3 |]) (Ppo.learner ag) s in
+      let (p, v), (sp, sv) = Ppo.torch_losses b l s in
+      let p', v' = Ppo.losses l s and sp', sv' = Ppo.symmetry_loss l s in
+      List.iter
+        (fun (name, want, got) -> assert_equal ~msg:name ~cmp:feq ~printer:string_of_float want got)
+        [ ("policy", p', p); ("value", v', v); ("policy asym", sp', sp); ("value asym", sv', sv) ] );
+  ]
+
+(* ---------- path shaping ---------- *)
+
+let path_shaping_tests =
+  [
+    ( "path_potential: minus the path distance over the arena" >:: fun _ ->
+      let w = standoff World.classic west east in
+      let d = Option.get (Pathfind.distance classic_grid ~from:east ~to_:west) in
+      assert_equal ~cmp:feq ~printer:string_of_float (-.d /. 400.) (Trainer.path_potential w) );
+    ( "path_potential: higher when closer along the path" >:: fun _ ->
+      let far = standoff World.classic west east and near = standoff World.classic west (v 200. 60.) in
+      assert_bool "closer is higher" (Trainer.path_potential near > Trainer.path_potential far) );
+    ( "path_potential: 0 once the hider is caught" >:: fun _ ->
+      let w = standoff World.classic west east in
+      let w = World.with_entities w (List.map (fun (e : Entity.t) -> if e.role = Hider then dead e else e) (World.entities w)) in
+      assert_equal ~cmp:feq 0. (Trainer.path_potential w) );
+    ( "for_entity's cached wall grid gives the same paths as build" >:: fun _ ->
+      List.iter
+        (fun seed ->
+          let w = spawn seed in
+          let u = List.nth (World.entities w) 1 and h = List.hd (World.entities w) in
+          let fresh = Pathfind.build ~size:u.size (World.walls w @ World.blocks w) in
+          let from = center u and to_ = center h in
+          assert_equal ~msg:(string_of_int seed)
+            (Pathfind.path fresh ~from ~to_)
+            (Pathfind.path (Pathfind.for_entity w u) ~from ~to_))
+        (List.init 20 Fun.id) );
+    ( "shaping is zero-sum and leaves the moves alone" >:: fun _ ->
+      let round path_shaping =
+        let ag seed = Some (Ppo.init ~version:Ppo.V3 (Random.State.make [| seed |])) in
+        Trainer.play_ppo ~path_shaping (Random.State.make [| 0 |]) ~time_limit:5. ~hider:(ag 1)
+          ~hunter:(ag 2) World.default
+      in
+      let o0, s0, plain = round 0. and o1, s1, shaped = round Trainer.path_shaping_coef in
+      assert_equal o0 o1;
+      assert_equal ~cmp:feq s0 s1;
+      let acts (ex : Trainer.experience) = Array.map (fun (s : Ppo.sample) -> s.act) ex.hunter in
+      assert_equal (acts plain) (acts shaped);
+      (* returns are linear in the rewards, and the two sides decide on the
+         same steps, so what shaping adds to one it takes from the other *)
+      let diff side = Array.map2 (fun (a : Ppo.sample) (b : Ppo.sample) -> b.ret -. a.ret) (side plain) (side shaped) in
+      let hunter = diff (fun ex -> ex.Trainer.hunter) and hider = diff (fun ex -> ex.Trainer.hider) in
+      assert_bool "shaping changed something" (Array.exists (fun d -> Float.abs d > 1e-6) hunter);
+      assert_floats hunter (Array.map (fun d -> -.d) hider) );
+  ]
+
+(* ---------- smoother movement: action repeat and correlated noise ---------- *)
+
+(* the rewards that gave [samples] their advantages and returns under
+   [Ppo.gae ~gamma ~lambda ~bootstrap]: GAE run backwards *)
+let rewards_of ~gamma ~lambda ~bootstrap (samples : Ppo.sample array) =
+  let n = Array.length samples in
+  let v i = if i = n then bootstrap else samples.(i).ret -. samples.(i).adv in
+  let adv i = if i = n then 0. else samples.(i).adv in
+  Array.init n (fun i -> adv i -. (gamma *. lambda *. adv (i + 1)) -. (gamma *. v (i + 1)) +. v i)
+
+(* a strategy that counts how often it is asked, and moves by the count *)
+let counting () =
+  let calls = ref 0 in
+  ( calls,
+    (module struct
+      let decide _ _ =
+        incr calls;
+        Strategy.move (v (float !calls) 0.)
+    end : Strategy.S) )
+
+let repeat_round ?(time_limit = 60.) ?noise_halflife ?path_shaping ?on_step ~repeat ~hunter () =
+  let ag seed = Some (Ppo.init ~version:Ppo.V3 (Random.State.make [| seed |])) in
+  Trainer.play_ppo ?noise_halflife ?path_shaping ?on_step ~repeat (Random.State.make [| 0 |])
+    ~time_limit ~hider:(ag 1) ~hunter:(if hunter then ag 2 else None) World.default
+
+let smooth_tests =
+  [
+    ( "noise_rho: 0 when off, 0.5 after one halflife" >:: fun _ ->
+      assert_equal ~cmp:feq 0. (Ppo.noise_rho ~halflife:0. ~dt:0.2 ());
+      assert_equal ~cmp:feq 0.5 (Ppo.noise_rho ~halflife:0.2 ~dt:0.2 ());
+      assert_equal ~cmp:feq (0.5 ** (0.2 /. Ppo.noise_halflife)) (Ppo.noise_rho ~dt:0.2 ()) );
+    ( "act is act_with of fresh noise" >:: fun _ ->
+      let ag = Ppo.init ~version:Ppo.V2 ~grab:true (Random.State.make [| 4 |]) in
+      let o = Ppo.observe_v2 ppo_world (List.hd (World.entities ppo_world)) in
+      List.iter
+        (fun seed ->
+          let a, l = Ppo.act (Random.State.make [| seed |]) ag o in
+          let rng = Random.State.make [| seed |] in
+          let noise = Ppo.next_noise rng ~rho:0. None in
+          let a', l' = Ppo.act_with rng ag ~noise o in
+          assert_floats a a';
+          assert_equal ~cmp:feq l l')
+        [ 1; 2; 3 ] );
+    ( "next_noise: rho * prev + sqrt (1 - rho^2) * fresh" >:: fun _ ->
+      let fresh = Ppo.next_noise (Random.State.make [| 8 |]) ~rho:0. None in
+      let p = [| 1.5; -0.25 |] and rho = 0.6 in
+      let got = Ppo.next_noise (Random.State.make [| 8 |]) ~rho (Some p) in
+      assert_floats (Array.mapi (fun i z -> (rho *. p.(i)) +. (sqrt (1. -. (rho *. rho)) *. z)) fresh) got;
+      assert_floats fresh (Ppo.next_noise (Random.State.make [| 8 |]) ~rho:0. (Some p)) );
+    ( "next_noise stays standard normal, correlated rho from step to step" >:: fun _ ->
+      let rng = Random.State.make [| 2 |] and rho = 0.9 and n = 40000 in
+      let xs = Array.make n 0. in
+      let prev = ref None in
+      for i = 0 to n - 1 do
+        let z = Ppo.next_noise rng ~rho !prev in
+        prev := Some z;
+        xs.(i) <- z.(0)
+      done;
+      let mean = Array.fold_left ( +. ) 0. xs /. float n in
+      let var = Array.fold_left (fun a x -> a +. ((x -. mean) ** 2.)) 0. xs /. float n in
+      let lag = ref 0. in
+      for i = 1 to n - 1 do
+        lag := !lag +. ((xs.(i) -. mean) *. (xs.(i - 1) -. mean))
+      done;
+      let corr = !lag /. float (n - 1) /. var in
+      assert_bool (Printf.sprintf "mean %g" mean) (Float.abs mean < 0.1);
+      assert_bool (Printf.sprintf "variance %g" var) (Float.abs (var -. 1.) < 0.1);
+      assert_bool (Printf.sprintf "lag-1 correlation %g" corr) (Float.abs (corr -. rho) < 0.03) );
+    ( "noisy_player with the defaults plays as Ppo.act does" >:: fun _ ->
+      let ag = Ppo.init ~version:Ppo.V2 ~grab:true (Random.State.make [| 4 |]) in
+      let e = List.hd (World.entities ppo_world) in
+      let module P = (val Trainer.noisy_player (Random.State.make [| 5 |]) ag) in
+      let rng = Random.State.make [| 5 |] in
+      for _ = 1 to 3 do
+        let want = Ppo.to_action (fst (Ppo.act rng ag (Ppo.observation ag ppo_world e))) in
+        assert_equal want (P.decide ppo_world e)
+      done );
+    ( "noisy_player at scale 0 plays the mean move" >:: fun _ ->
+      let ag = Ppo.init ~version:Ppo.V2 (Random.State.make [| 4 |]) in
+      let e = List.hd (World.entities ppo_world) in
+      let module P = (val Trainer.noisy_player ~scale:0. ~rho:0.5 (Random.State.make [| 5 |]) ag) in
+      assert_equal (Ppo.best_action ag (Ppo.observation ag ppo_world e)) (P.decide ppo_world e) );
+    ( "repeat asks every n calls, for each entity apart" >:: fun _ ->
+      let calls, s = counting () in
+      let module R = (val Trainer.repeat ~every:3 s) in
+      let a = mk ~id:0 0. 0. and b = mk ~id:1 50. 50. in
+      let xs e = List.init 7 (fun _ -> (R.decide ppo_world e).dir.x) in
+      assert_equal ~printer:(fun l -> String.concat "," (List.map string_of_float l))
+        [ 1.; 1.; 1.; 2.; 2.; 2.; 3. ] (xs a);
+      assert_equal ~printer:(fun l -> String.concat "," (List.map string_of_float l))
+        [ 4.; 4.; 4.; 5.; 5.; 5.; 6. ] (xs b);
+      assert_equal 6 !calls );
+    ( "repeat ~every:1 asks every time" >:: fun _ ->
+      let calls, s = counting () in
+      let module R = (val Trainer.repeat ~every:1 s) in
+      for _ = 1 to 4 do ignore (R.decide ppo_world (mk 0. 0.)) done;
+      assert_equal 4 !calls );
+    ( "repeat rejects every < 1" >:: fun _ ->
+      assert_raises (Invalid_argument "Trainer.repeat: every must be at least 1") (fun () ->
+          Trainer.repeat ~every:0 (module Strategy.Stay)) );
+    ( "play_ppo rejects repeat < 1" >:: fun _ ->
+      assert_raises (Invalid_argument "Trainer.play_ppo: repeat must be at least 1") (fun () ->
+          repeat_round ~repeat:0 ~hunter:false ()) );
+    ( "play_ppo ~repeat:4: one sample per 4 steps, moves held in between" >:: fun _ ->
+      let moves = ref [] and last = ref None in
+      let on_step g _ =
+        let p = (List.hd (World.hiders (Game.world g))).pos in
+        (match !last with Some q -> moves := Vec2d.sub p q :: !moves | None -> ());
+        last := Some p
+      in
+      let _, secs, ex = repeat_round ~time_limit:2. ~on_step ~repeat:4 ~hunter:true () in
+      let steps = int_of_float (Float.round (secs /. Trainer.dt)) in
+      assert_equal ~printer:string_of_int ((steps + 3) / 4) (Array.length ex.hider);
+      assert_equal ~printer:string_of_int ((steps + 3) / 4) (Array.length ex.hunter);
+      (* a change of move can only come on the first step of a decision *)
+      let moves = Array.of_list (List.rev !moves) in
+      Array.iteri
+        (fun i d ->
+          (* moves.(i) is step i + 1 *)
+          if i > 0 && (i + 1) mod 4 <> 0 && Vec2d.dist d moves.(i - 1) > 1e-6 then
+            (* only a wall or block may cut a held move short *)
+            assert_bool (Printf.sprintf "step %d changed course" (i + 1))
+              (Vec2d.len d < Vec2d.len moves.(i - 1) +. 1e-6))
+        moves );
+    ( "play_ppo ~repeat:4: a caught hider's decisions earn their steps' discounted survival" >:: fun _ ->
+      let o, secs, ex = repeat_round ~repeat:4 ~hunter:false () in
+      assert_equal Game.Hunters_win o;
+      let steps = int_of_float (Float.round (secs /. Trainer.dt)) in
+      let g = Ppo.gamma ~dt:Trainer.dt in
+      let gk = Ppo.gamma ~dt:(4. *. Trainer.dt) and lk = Ppo.lambda ~dt:(4. *. Trainer.dt) in
+      let want =
+        Array.init (Array.length ex.hider) (fun d ->
+            let r = ref 0. in
+            for j = 0 to 3 do
+              (* every step but the catching one, the last, is survived *)
+              if (4 * d) + j < steps - 1 then r := !r +. ((g ** float j) *. (1. -. g))
+            done;
+            !r)
+      in
+      assert_floats want (rewards_of ~gamma:gk ~lambda:lk ~bootstrap:0. ex.hider) );
+    ( "play_ppo ~repeat:4: path shaping is paid once per decision" >:: fun _ ->
+      let worlds = ref [] in
+      let on_step g o = if o <> Game.Hiders_win then worlds := Game.world g :: !worlds in
+      let _, _, plain = repeat_round ~time_limit:5.1 ~repeat:4 ~hunter:true () in
+      let o, _, shaped =
+        repeat_round ~time_limit:5.1 ~path_shaping:0.5 ~on_step ~repeat:4 ~hunter:true ()
+      in
+      assert_equal ~msg:"cut off by time, mid-decision" Game.Hiders_win o;
+      (* the world before each step, then after the last *)
+      let ws = Array.of_list (World.default :: List.rev !worlds) in
+      let steps = Array.length ws - 1 in
+      assert_bool "the last decision is cut short" (steps mod 4 <> 0);
+      let g = Ppo.gamma ~dt:Trainer.dt in
+      let phi i = Trainer.path_potential ws.(i) in
+      let want =
+        Array.init ((steps + 3) / 4) (fun d ->
+            let first = 4 * d and last = min steps ((4 * d) + 4) in
+            0.5 *. (((g ** float (last - first)) *. phi last) -. phi first))
+      in
+      let gk = Ppo.gamma ~dt:(4. *. Trainer.dt) and lk = Ppo.lambda ~dt:(4. *. Trainer.dt) in
+      (* same moves, so the bootstrap value is the same and cancels *)
+      let r ex = rewards_of ~gamma:gk ~lambda:lk ~bootstrap:0. ex.Trainer.hunter in
+      assert_floats want (Array.map2 ( -. ) (r shaped) (r plain)) );
+    ( "play_ppo ~noise_halflife: other moves, each with its own Gaussian log density" >:: fun _ ->
+      let ag = Ppo.init ~version:Ppo.V3 (Random.State.make [| 1 |]) in
+      let _, _, fresh = repeat_round ~time_limit:2. ~repeat:2 ~hunter:true () in
+      let _, _, swept = repeat_round ~time_limit:2. ~noise_halflife:0.5 ~repeat:2 ~hunter:true () in
+      assert_bool "different moves" (fresh.hider.(3).act <> swept.hider.(3).act);
+      Array.iter
+        (fun (s : Ppo.sample) -> assert_equal ~cmp:feq (Ppo.action_log_prob ag s.obs s.act) s.logp)
+        swept.hider );
+    ( "play_ppo ~noise_halflife: consecutive noise is correlated" >:: fun _ ->
+      (* fixed observations aside, the move minus its mean is the noise *)
+      let ag = Ppo.init ~version:Ppo.V3 (Random.State.make [| 1 |]) in
+      let corr halflife =
+        let _, _, ex = repeat_round ~time_limit:30. ~noise_halflife:halflife ~repeat:1 ~hunter:true () in
+        let z = Array.map (fun (s : Ppo.sample) -> s.act.(0) -. (Ppo.mean ag s.obs).(0)) ex.hider in
+        let n = Array.length z in
+        let num = ref 0. and den = ref 0. in
+        for i = 1 to n - 1 do
+          num := !num +. (z.(i) *. z.(i - 1));
+          den := !den +. (z.(i) *. z.(i))
+        done;
+        !num /. !den
+      in
+      assert_bool "fresh noise is uncorrelated" (Float.abs (corr 0.) < 0.2);
+      assert_bool "swept noise is" (corr 0.5 > 0.8) );
+    ( "forced_detour: a block in the way makes the hunter go around" >:: fun _ ->
+      let d = Trainer.forced_detour (shield_world (90., 30.) (90., 150.)) in
+      assert_bool (Printf.sprintf "detour %g" d) (d > 10. && d < infinity) );
+    ( "forced_detour: none on a clear line" >:: fun _ ->
+      assert_equal ~cmp:feq ~printer:string_of_float 0.
+        (Trainer.forced_detour (shield_world (90., 30.) (150., 30.))) );
+    ( "forced_detour: infinite when the blocks cut the hunter off, 0 once caught" >:: fun _ ->
+      (* a 100 x 40 corridor sealed in the middle by a block *)
+      let wall x y w h = Rect.{ pos = Vec2d.{ x; y }; w; h } in
+      let walls = [ wall (-10.) (-10.) 10. 60.; wall 100. (-10.) 10. 60.; wall 0. (-10.) 100. 10.; wall 0. 40. 100. 10. ] in
+      let w =
+        World.init ~walls
+          ~entities:[ mk ~id:0 ~role:Entity.Hider 85. 15.; mk ~id:1 ~role:Entity.Hunter 5. 15. ]
+      in
+      assert_equal ~cmp:feq 0. (Trainer.forced_detour w);
+      let sealed = World.with_blocks w [ wall 45. 0. 10. 40. ] in
+      assert_equal infinity (Trainer.forced_detour sealed);
+      let caught =
+        World.with_entities sealed (List.map (fun (e : Entity.t) -> if e.role = Hider then dead e else e) (World.entities sealed))
+      in
+      assert_equal ~cmp:feq 0. (Trainer.forced_detour caught) );
+    ( "play_ppo detour bonus raises the hider's returns, same moves" >:: fun _ ->
+      let w = shield_world (90., 30.) (90., 150.) in
+      let round detour =
+        Trainer.play_ppo ~detour (Random.State.make [| 0 |]) ~time_limit:1.
+          ~hider:(Some (Ppo.init ~version:V2 ~grab:true (Random.State.make [| 1 |])))
+          ~hunter:None w
+      in
+      let _, s0, e0 = round 0. and _, s1, e1 = round 1. in
+      assert_equal ~cmp:feq s0 s1;
+      assert_floats
+        (Array.map (fun (s : Ppo.sample) -> s.obs.(0)) e0.hider)
+        (Array.map (fun (s : Ppo.sample) -> s.obs.(0)) e1.hider);
+      assert_bool "first return higher with the bonus" (e1.hider.(0).ret > e0.hider.(0).ret +. 1e-6) );
+    ( "watch ~detours counts detours; plain watch does not" >:: fun _ ->
+      let g = Game.init ~time_limit:1. (shield_world (90., 30.) (90., 150.)) [ (module Strategy.Stay); (module Strategy.Stay) ] in
+      let g, o = Game.step g Trainer.dt in
+      let on = Trainer.watch ~detours:true () and off = Trainer.watch () in
+      Trainer.count_step on g o;
+      Trainer.count_step off g o;
+      assert_equal ~cmp:feq 1. (Trainer.detour_rate on);
+      assert_bool "average detour" (Trainer.average_detour on > 10.);
+      assert_equal ~cmp:feq 0. (Trainer.cut_off_rate on);
+      assert_equal ~cmp:feq 0. (Trainer.detour_rate off);
+      assert_equal ~cmp:feq 0. (Trainer.average_detour off) );
+    ( "Rules.boxes: current without the carry slowdown" >:: fun _ ->
+      assert_equal { Rules.current with name = "boxes"; carry_factor = 1. } Rules.boxes;
+      assert_equal (Some Rules.boxes) (Rules.of_name "boxes") );
+    ( "Rules.fair: boxes with the hunter at 122" >:: fun _ ->
+      assert_equal { Rules.boxes with name = "fair"; hunter_speed = 122. } Rules.fair;
+      assert_equal (Some Rules.fair) (Rules.of_name "fair") );
+    ( "Spawn.near_block: the hider starts in grab reach of a block, far from the hunter" >:: fun _ ->
+      List.iter
+        (fun seed ->
+          let rng = Random.State.make [| seed |] in
+          let hold = seed mod 2 = 0 in
+          let w = Spawn.near_block ~hold rng (spawn seed) in
+          let h = List.hd (World.hiders w) and u = List.hd (World.hunters w) in
+          let box = Entity.hitbox h in
+          let grown = Rect.{ pos = Vec2d.{ x = box.pos.x -. 4.; y = box.pos.y -. 4. }; w = box.w +. 8.; h = box.h +. 8. } in
+          let msg = string_of_int seed in
+          assert_bool msg (List.exists (fun b -> Rect.overlaps grown b) (World.blocks w));
+          assert_bool msg (List.for_all (fun o -> not (Rect.overlaps o box)) (World.walls w @ World.blocks w));
+          assert_bool msg (Vec2d.dist (center h) (center u) >= 100.);
+          assert_equal ~msg (if hold then 1 else 0) (List.length (World.carrying w));
+          (* and the game agrees it can grab: holding Space keeps or takes it *)
+          let grab : (module Strategy.S) =
+            (module struct let decide _ _ = Strategy.{ dir = Vec2d.zero; grab = true } end)
+          in
+          let g = Game.init ~time_limit:1. w [ grab; (module Strategy.Stay) ] in
+          let g, _ = Game.step g Trainer.dt in
+          assert_equal ~msg 1 (List.length (World.carrying (Game.world g))))
+        (List.init 40 Fun.id) );
+    ( "Spawn.near_block: no blocks, no change" >:: fun _ ->
+      let w = Spawn.randomize (Random.State.make [| 1 |]) World.classic in
+      assert_equal (positions w) (positions (Spawn.near_block (Random.State.make [| 1 |]) w)) );
+    ( "Weights: repeat round-trips; repeat 1 is not written" >:: fun _ ->
+      let ag = Ppo.init (Random.State.make [| 1 |]) in
+      let file = Filename.temp_file "weights" ".txt" in
+      Fun.protect
+        ~finally:(fun () -> Sys.remove file)
+        (fun () ->
+          Weights.save file { seed = 3; repeat = 4; hider = Some ag; hunter = None };
+          assert_equal ~printer:string_of_int 4 (Weights.load file).repeat;
+          Weights.save file { seed = 3; repeat = 1; hider = Some ag; hunter = None };
+          assert_equal 1 (Weights.load file).repeat;
+          let ic = open_in file in
+          let text = really_input_string ic (in_channel_length ic) in
+          close_in ic;
+          assert_bool "no repeat line"
+            (not (List.exists (fun l -> String.starts_with ~prefix:"repeat" l)
+                    (String.split_on_char '\n' text)))) );
+    ( "Weights: saved models from before repeat load with repeat 1" >:: fun _ ->
+      assert_equal 1 (Weights.load "../models/blocks-waypoint.txt").repeat );
+    ( "Weights: repeat 0 is refused" >:: fun _ ->
+      let file = Filename.temp_file "weights" ".txt" in
+      Fun.protect
+        ~finally:(fun () -> Sys.remove file)
+        (fun () ->
+          let oc = open_out file in
+          output_string oc "seed 1\nrepeat 0\nend\n";
+          close_out oc;
+          match Weights.load file with
+          | _ -> assert_failure "loaded"
+          | exception Failure _ -> ()) );
+  ]
+
+(* ---------- Ppo V4: the way to the opponent ---------- *)
+
+let v4_hunter () = Ppo.init ~version:Ppo.V4 (Random.State.make [| 6 |])
+let hunter_of w = List.nth (World.entities w) 1
+
+let fixed_samples18 ag =
+  let rng = Random.State.make [| 14 |] in
+  let f () = Random.State.float rng 1. -. 0.5 in
+  Array.init 600 (fun _ ->
+      let obs = Array.init 18 (fun i -> if i = 6 then Float.round (f () +. 0.5) else f ()) in
+      let act, logp = Ppo.act rng ag obs in
+      { Ppo.obs; act; logp; adv = 3. *. f (); ret = f () +. 0.5 })
+
+let ppo_v4_tests =
+  [
+    ( "init V4: 18 inputs" >:: fun _ ->
+      let ag = v4_hunter () in
+      assert_equal Ppo.V4 (Ppo.version ag);
+      assert_equal 2 (Array.length (Ppo.mean ag (Array.make 18 0.1))) );
+    ( "waypoint with a clear line: straight at the opponent, straight distance" >:: fun _ ->
+      let w = standoff World.classic (v 300. 50.) (v 50. 50.) in
+      let d, dist = Ppo.waypoint w (hunter_of w) in
+      assert_vec ~x:1. ~y:0. d;
+      assert_equal ~cmp:feq ~printer:string_of_float (250. /. 400.) dist );
+    ( "waypoint behind the middle wall: around it, path distance" >:: fun _ ->
+      let w = standoff World.classic west east in
+      let u = hunter_of w in
+      let d, dist = Ppo.waypoint w u in
+      assert_bool "has a vertical part" (Float.abs d.y > 0.3);
+      assert_equal ~cmp:feq ~printer:string_of_float 1. (Vec2d.len d);
+      let want = Option.get (Pathfind.distance (Pathfind.for_entity w u) ~from:east ~to_:west) in
+      assert_equal ~cmp:feq ~printer:string_of_float (want /. 400.) dist );
+    ( "waypoint for a hider points along the path to the hunter" >:: fun _ ->
+      let w = standoff World.classic west east in
+      let d, _ = Ppo.waypoint w (List.hd (World.entities w)) in
+      assert_bool "vertical" (Float.abs d.y > 0.3) );
+    ( "waypoint with no opponent alive is zero" >:: fun _ ->
+      let w = standoff World.classic west east in
+      let w = World.with_entities w (List.map (fun (e : Entity.t) -> if e.role = Hider then dead e else e) (World.entities w)) in
+      let d, dist = Ppo.waypoint w (hunter_of w) in
+      assert_vec ~x:0. ~y:0. d;
+      assert_equal ~cmp:feq 0. dist );
+    ( "observe_v4 is observe_v3 then the waypoint" >:: fun _ ->
+      let w = spawn 4 in
+      let u = hunter_of w in
+      let o = Ppo.observe_v4 w u and d, dist = Ppo.waypoint w u in
+      assert_equal 18 (Array.length o);
+      assert_floats (Ppo.observe_v3 w u) (Array.sub o 0 15);
+      assert_floats [| d.x; d.y; dist |] (Array.sub o 15 3);
+      assert_equal 18 (Array.length (Ppo.observation (v4_hunter ()) w u)) );
+    ( "obs_signs of 18: the waypoint is an x, y pair, its distance unchanged" >:: fun _ ->
+      assert_floats [| -1.; 1.; 1. |] (Array.sub (Ppo.obs_signs (-1., 1.) 18) 15 3);
+      assert_floats [| 1.; -1.; 1. |] (Array.sub (Ppo.obs_signs (1., -1.) 18) 15 3);
+      assert_floats (Ppo.obs_signs (-1., -1.) 15) (Array.sub (Ppo.obs_signs (-1., -1.) 18) 0 15) );
+    ( "observe_v4 of a mirrored world: distance always, direction on a clear line" >:: fun _ ->
+      (* when two ways around a wall are equally short, the path search may
+         pick a different one in the mirror, so only compare the direction
+         when the opponent is in plain sight *)
+      for_all_spawns (fun seed w ->
+          List.iter
+            (fun g ->
+              let w' = mirror_world g w in
+              List.iter2
+                (fun (e : Entity.t) e' ->
+                  let o = Ppo.flip_obs g (Ppo.observe_v4 w e) and o' = Ppo.observe_v4 w' e' in
+                  let msg = string_of_int seed in
+                  assert_equal ~msg ~cmp:feq ~printer:string_of_float o.(17) o'.(17);
+                  let other = List.find (fun (x : Entity.t) -> x.role <> e.role) (World.entities w) in
+                  if Pathfind.clear (Pathfind.for_entity w e) (center e) (center other) then
+                    assert_equal ~msg ~cmp:float_arrays_eq ~printer:float_array_printer
+                      (Array.sub o 15 2) (Array.sub o' 15 2))
+                (World.entities w) (World.entities w'))
+            Ppo.flips) );
+    ( "upgrade V3 to V4 plays and values exactly like the V3 agent" >:: fun _ ->
+      let old = v3_hider () in
+      let up = Ppo.upgrade ~target:Ppo.V4 (Random.State.make [| 9 |]) old in
+      assert_equal Ppo.V4 (Ppo.version up);
+      assert_bool "still grabs" (Ppo.grabs up);
+      List.iter
+        (fun seed ->
+          let w = spawn seed in
+          let e = List.hd (World.entities w) in
+          assert_floats (Ppo.mean old (Ppo.observe_v3 w e)) (Ppo.mean up (Ppo.observe_v4 w e));
+          assert_equal ~cmp:feq ~printer:string_of_float
+            (Ppo.value old (Ppo.observe_v3 w e))
+            (Ppo.value up (Ppo.observe_v4 w e)))
+        (List.init 20 Fun.id) );
+    ( "a V4 agent saves and loads back the same" >:: fun _ ->
+      with_temp (fun file ->
+          let ag = v4_hunter () in
+          Weights.save file { seed = 1; repeat = 1; hider = None; hunter = Some ag };
+          let back = Option.get (Weights.load file).hunter in
+          assert_equal Ppo.V4 (Ppo.version back);
+          let o = Array.init 18 (fun i -> 0.05 *. float i) in
+          assert_floats (Ppo.mean ag o) (Ppo.mean back o)) );
+    torch "V4: PyTorch losses and asymmetry match the OCaml ones" (fun b ->
+      let ag = Ppo.init ~version:Ppo.V4 ~grab:true (Random.State.make [| 5 |]) in
+      let s = fixed_samples18 ag in
+      let l = Ppo.update b (Random.State.make [| 3 |]) (Ppo.learner ag) s in
+      let (p, v), (sp, sv) = Ppo.torch_losses b l s in
+      let p', v' = Ppo.losses l s and sp', sv' = Ppo.symmetry_loss l s in
+      List.iter
+        (fun (name, want, got) -> assert_equal ~msg:name ~cmp:feq ~printer:string_of_float want got)
+        [ ("policy", p', p); ("value", v', v); ("policy asym", sp', sp); ("value asym", sv', sv) ] );
+  ]
+
 let suite =
-  "hideseek" >::: [ "rules" >::: rules_tests; "vec2d" >::: vec2d_tests; "rect" >::: rect_tests; "physics" >::: physics_tests; "game" >::: game_tests;
+  "hideseek" >::: [ "smooth" >::: smooth_tests; "pathfind" >::: pathfind_tests; "ppo_v4" >::: ppo_v4_tests; "path_shaping" >::: path_shaping_tests; "chase" >::: chase_tests; "ppo_v3" >::: ppo_v3_tests; "rules" >::: rules_tests; "vec2d" >::: vec2d_tests; "rect" >::: rect_tests; "physics" >::: physics_tests; "game" >::: game_tests;
     "shift" >::: shift_tests; "blocks" >::: block_tests; "maps" >::: map_tests;
     "block_spawn" >::: block_spawn_tests; "grab_keys" >::: grab_key_tests;
     "render_blocks" >::: render_block_tests; "widen" >::: widen_tests;

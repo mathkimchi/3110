@@ -44,3 +44,45 @@ let randomize ?(min_gap = 100.) rng w =
       [] (World.entities w)
   in
   World.with_carrying (World.with_entities w (List.rev placed)) []
+
+let near_block ?(hold = false) ?(min_gap = 100.) rng w =
+  match (World.hiders w, World.blocks w) with
+  | [], _ | _, [] -> w
+  | (h : Entity.t) :: _, blocks ->
+      let others = List.filter (fun (e : Entity.t) -> e.id <> h.id) (World.entities w) in
+      let obstacles = World.walls w @ blocks in
+      let s = h.size in
+      let fits (c : Entity.t) =
+        let box = Entity.hitbox c in
+        List.for_all (fun o -> not (Rect.overlaps o box)) obstacles
+        && List.for_all
+             (fun (o : Entity.t) ->
+               (not (Rect.overlaps (Entity.hitbox o) box)) && Vec2d.dist (center o) (center c) >= min_gap)
+             others
+      in
+      let rec try_ n =
+        if n = 0 then w
+        else
+          let i = Random.State.int rng (List.length blocks) in
+          let (b : Rect.t) = List.nth blocks i in
+          (* under [Game.reach] (4) from the block's side, overlapping it
+             along that side by at least 1 *)
+          let gap = Random.State.float rng 3. in
+          let along lo len = lo -. s +. 1. +. Random.State.float rng (len +. s -. 2.) in
+          let x, y =
+            match Random.State.int rng 4 with
+            | 0 -> (b.pos.x -. s -. gap, along b.pos.y b.h)
+            | 1 -> (b.pos.x +. b.w +. gap, along b.pos.y b.h)
+            | 2 -> (along b.pos.x b.w, b.pos.y -. s -. gap)
+            | _ -> (along b.pos.x b.w, b.pos.y +. b.h +. gap)
+          in
+          let c = { h with pos = Vec2d.{ x; y } } in
+          if not (fits c) then try_ (n - 1)
+          else
+            let w =
+              World.with_entities w
+                (List.map (fun (e : Entity.t) -> if e.id = h.id then c else e) (World.entities w))
+            in
+            if hold then World.with_carrying w [ { hider = h.id; block = i } ] else World.with_carrying w []
+      in
+      try_ max_tries

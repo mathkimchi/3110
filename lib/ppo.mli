@@ -4,7 +4,11 @@
     come in two versions, told apart by their input width: V1 (the original
     game) sees 4 numbers and has policy 4-5-5-2 and value 4-16-16-16-1; V2
     (the block map) sees 7 and has policy 7-16-16-2, or 7-16-16-3 for a side
-    that grabs, and value 7-16-16-16-1.
+    that grabs, and value 7-16-16-16-1. V3 also senses the walls and blocks
+    around it with 8 rays and sees 15: policy 15-32-32-2 (or -3) and value
+    15-32-32-32-1. V4 also sees which way the shortest path to its opponent
+    starts and how long it is, 18 in all: policy 18-32-32-2 (or -3) and
+    value 18-32-32-32-1.
 
     Rollouts run the networks forward in OCaml ([Mlp.forward]); the
     training step (backprop and Adam) runs in PyTorch through
@@ -52,7 +56,10 @@ val flips : (float * float) list
 val flip_obs : float * float -> float array -> float array
 (** [flip_obs (sx, sy) o] is observation [o] (see [observe] and
     [observe_v2]) of the mirrored position: every x coordinate times [sx],
-    every y coordinate times [sy], and the holding flag unchanged. *)
+    every y coordinate times [sy], and the holding flag unchanged. The wall
+    sensors of [observe_v3] are each multiplied by [1], [sx], [sy] or
+    [sx *. sy] (see [ray_features]). The waypoint direction of [observe_v4]
+    is an x, y pair and its path distance does not change. *)
 
 val obs_signs : float * float -> int -> float array
 (** [obs_signs g n] is what [flip_obs g] multiplies each entry of an
@@ -72,19 +79,24 @@ type agent
     per component); if [out] has a third entry, it also grabs ([a2 = 1.])
     with probability [sigmoid out.(2)]. It expects a return of
     [Mlp.forward value o].
-    RI: policy widths are 4-...-2, 7-...-2 or 7-...-3; value widths are
-    4-...-1 or 7-...-1 with the same input width as the policy; [log_std]
-    has 2 entries. *)
+    RI: policy widths are 4-...-2, or 7-...-, 15-...- or 18-... ending in 2
+    or 3; value widths are 4-...-1, 7-...-1, 15-...-1 or 18-...-1 with the
+    same input width as the policy; [log_std] has 2 entries. *)
 
-type version = V1 | V2
+type version = V1 | V2 | V3 | V4
 (** V1 agents see [observe] (4 numbers) and never grab; V2 agents see
-    [observe_v2] (7 numbers) and may grab. *)
+    [observe_v2] (7 numbers) and may grab; V3 agents see [observe_v3] (15
+    numbers: V2's and the walls and blocks around them) and may grab; V4
+    agents see [observe_v4] (18 numbers: V3's and the way to the opponent)
+    and may grab. *)
 
 val init : ?version:version -> ?grab:bool -> Random.State.t -> agent
 (** [init ~version ~grab rng] is a fresh agent of [version] (default [V1]),
     with a grab output if [grab] (default [false]), weights drawn from [rng]
     and standard deviation [1.]: 4-5-5-2 / 4-16-16-16-1 for [V1],
-    7-16-16-2 (or -3) / 7-16-16-16-1 for [V2]. [init rng] draws exactly
+    7-16-16-2 (or -3) / 7-16-16-16-1 for [V2], 15-32-32-2 (or -3) /
+    15-32-32-32-1 for [V3], 18-32-32-2 (or -3) / 18-32-32-32-1 for [V4].
+    [init rng] draws exactly
     what it did before V2 existed. A grabbing agent starts with
     [encourage_holding] applied.
     Raises [Invalid_argument] if [grab] is true for a [V1] agent. *)
@@ -100,10 +112,16 @@ val encourage_holding : ?strength:float -> agent -> agent
     block then tends to keep holding it, so carrying for a while can happen
     by chance and be learned. Those two units no longer affect the move;
     everything else is unchanged.
-    Raises [Invalid_argument] if [ag] is not a V2 agent that grabs. *)
+    Raises [Invalid_argument] if [ag] is not a V2 or later agent that
+    grabs. *)
 
 val version : agent -> version
-(** [version ag] is [V1] if [ag]'s networks take 4 inputs, else [V2]. *)
+(** [version ag] is [V1] if [ag]'s networks take 4 inputs, [V2] if 7, [V3]
+    if 15 and [V4] if 18. *)
+
+val rank : version -> int
+(** [rank v] is [1], [2], [3] or [4] for [V1] to [V4]: newer versions rank
+    higher. *)
 
 val grabs : agent -> bool
 (** [grabs ag] is whether [ag]'s policy has a grab output. *)
@@ -118,16 +136,19 @@ val reset_noise : agent -> agent
     agent's ([noise] [[| 1.; 1. |]]); its mean moves and values are
     unchanged. *)
 
-val upgrade : ?grab:bool -> Random.State.t -> agent -> agent
-(** [upgrade ~grab rng ag] is V1 agent [ag] as a V2 agent whose mean move
-    and value are exactly [ag]'s at every position, whatever it sees of the
-    blocks, and whose exploration noise is reset to standard deviation [1.]
-    like a fresh agent's, so it tries new moves on the new map (see [Mlp.widen]; new weights into new hidden units are drawn
-    from [rng]). If [grab] (default [false]) it gets a grab output whose
-    weights are [0.] and whose bias is [-2.], so it grabs with probability
-    about 0.12 at first, and [encourage_holding] is applied, so it keeps
-    holding with probability about 0.98 a step once it holds a block.
-    Raises [Invalid_argument] if [ag] is already V2. *)
+val upgrade : ?grab:bool -> ?target:version -> Random.State.t -> agent -> agent
+(** [upgrade ~grab ~target rng ag] is [ag] as an agent of version [target]
+    (default [V2]) whose mean move and value are exactly [ag]'s at every
+    position, whatever it sees that [ag] could not (blocks, walls), and whose
+    exploration noise is reset to standard deviation [1.] like a fresh
+    agent's, so it tries new moves (see [Mlp.widen]; new weights into new
+    hidden units are drawn from [rng]). An agent that grabs keeps its grab
+    output as it is. One that does not gets one if [grab] (default
+    [false]): its weights are [0.] and its bias is [-2.], so it grabs with
+    probability about 0.12 at first, and [encourage_holding] is applied, so
+    it keeps holding with probability about 0.98 a step once it holds a
+    block. Raises [Invalid_argument] if [target] is [V1] or not newer than
+    [version ag]. *)
 
 val observe : World.t -> Entity.t -> float array
 (** [observe w e] is [[| x; y; ox; oy |]]: the center of [e] and the center
@@ -142,9 +163,42 @@ val observe_v2 : World.t -> Entity.t -> float array
     [e]'s own center if there are no blocks, measured and scaled like
     [observe]; [holding] is [1.] if [e] carries a block, else [0.]. *)
 
+val rays : World.t -> Entity.t -> float array
+(** [rays w e] is [e]'s 8 wall sensors: for each direction E, NE, N, NW, W,
+    SW, S, SE in turn (N is up, toward smaller y), how far a ray from [e]'s
+    center goes before it enters a wall or a block (other than one [e]
+    carries), divided by [arena]; at most [1.]. A ray that only grazes an
+    edge or corner goes on past it. *)
+
+val ray_features : float array -> float array
+(** [ray_features r] is how [observe_v3] shows the 8 rays [r] (in [rays]
+    order): [(E-W)/2; (S-N)/2; (E+W)/2; (S+N)/2; (NE+NW+SE+SW)/4;
+    (SE+NE-SW-NW)/4; (SE+SW-NE-NW)/4; (SE+NW-NE-SW)/4]. Mirroring the map
+    swaps rays, but only multiplies each of these by [sx], [sy], [1], [1],
+    [1], [sx], [sy] and [sx *. sy], so [flip_obs] can stay a sign flip; and
+    [r] can be recovered from them.
+    Requires: [r] has 8 entries. *)
+
+val observe_v3 : World.t -> Entity.t -> float array
+(** [observe_v3 w e] is [observe_v2 w e] followed by
+    [ray_features (rays w e)]: 15 numbers. *)
+
+val waypoint : World.t -> Entity.t -> Vec2d.t * float
+(** [waypoint w e] is [(d, dist)]: [d] is the unit vector from [e]'s center
+    toward [Pathfind.next_waypoint] (on [Pathfind.for_entity w e]) to the
+    center of the closest living entity of the other role (as in
+    [observe]), and [dist] is how far that entity is ([Pathfind.route])
+    divided by [arena]. [d] is [Vec2d.zero] if there is no path, with the
+    straight distance, and [(Vec2d.zero, 0.)] if there is no such entity. *)
+
+val observe_v4 : World.t -> Entity.t -> float array
+(** [observe_v4 w e] is [observe_v3 w e] followed by [dx; dy; dist] where
+    [((dx, dy), dist) = waypoint w e]: 18 numbers. *)
+
 val observation : agent -> World.t -> Entity.t -> float array
-(** [observation ag w e] is [observe w e] for a V1 agent and [observe_v2 w e]
-    for a V2 agent: what [ag] sees. *)
+(** [observation ag w e] is [observe w e] for a V1 agent, [observe_v2 w e]
+    for V2, [observe_v3 w e] for V3 and [observe_v4 w e] for V4: what [ag]
+    sees. *)
 
 val log_prob : mean:float array -> log_std:float array -> float array -> float
 (** [log_prob ~mean ~log_std a] is the log density of [a] under independent
@@ -164,6 +218,34 @@ val act : Random.State.t -> agent -> float array -> float array * float
 (** [act rng ag o] samples an action [a] for observation [o] from [ag]'s
     policy using [rng] (the move, then the grab as [0.] or [1.] if [ag]
     grabs), and is [(a, action_log_prob ag o a)]. *)
+
+val noise_halflife : float
+(** [0.5], the suggested exploration noise halflife in game seconds (see
+    [noise_rho]). *)
+
+val noise_rho : ?halflife:float -> dt:float -> unit -> float
+(** [noise_rho ~halflife ~dt ()] is how much of its last value the
+    exploration noise keeps from one decision to the next when decisions
+    are [dt] game seconds apart: [0.5 ** (dt /. halflife)], so after
+    [halflife] (default [noise_halflife]) seconds it has forgotten half.
+    [0.] if [halflife <= 0.]: fresh noise every decision. *)
+
+val next_noise : Random.State.t -> rho:float -> float array option -> float array
+(** [next_noise rng ~rho prev] is the next exploration noise of a move, 2
+    numbers: fresh standard normals drawn from [rng] if [prev] is [None] or
+    [rho <= 0.], otherwise [rho *. p + sqrt (1 - rho^2) *. z] for each entry
+    [p] of [prev] and fresh standard normal [z] (an AR(1) process). If
+    [prev] is standard normal, so is each entry of the result, so a move
+    taken with it on its own still has the density [log_prob] gives.
+    Always draws exactly 2 normals from [rng].
+    Requires: [0. <= rho < 1.]; [prev], if any, has 2 entries. *)
+
+val act_with : Random.State.t -> agent -> noise:float array -> float array -> float array * float
+(** [act_with rng ag ~noise o] is [act rng ag o] with the move's standard
+    normal noise given: the move is the policy's mean plus [noise] times
+    [noise ag], entry by entry; the grab, if [ag] grabs, is still drawn from
+    [rng]. Is [(a, action_log_prob ag o a)].
+    Requires: [noise] has 2 entries. *)
 
 val to_action : float array -> Strategy.action
 (** [to_action a] is the move [(a.(0), a.(1))] that grabs if [a] has a third
@@ -251,6 +333,6 @@ val write : out_channel -> agent -> unit
 (** [write oc ag] writes [ag]'s networks and [log_std] to [oc] as text. *)
 
 val read : Scanf.Scanning.in_channel -> agent
-(** [read ic] reads back an agent written by [write], V1 or V2.
+(** [read ic] reads back an agent written by [write], of any version.
     Raises [Failure] or [Scanf.Scan_failure] if [ic] does not hold one, or
     if its widths break the representation invariant. *)

@@ -50,20 +50,10 @@ let stages =
          jump, and the hider survives only 57% of rounds.";
         "But it jiggles, reversing on 9 of every 10 steps and barely moving.";
       ];
-    classic_step 500 [ "500 rounds: still a jittery hunter; the hider survives 56%." ];
-    classic_step 1000
-      [ "1000 rounds: the hider has learned to dodge, surviving 74%; the hunter still jiggles." ];
     classic_step 2000
       [
         "2000 rounds: the hunter moves steadily (reversing on 1 step in 10) at ten \
          times its earlier speed, but the faster hider survives 78%.";
-      ];
-    stage ~classic_map:true "Classic map: the model we kept" "Nov 27" Rules.classic
-      "models/2026-11-27-2000-rounds-seed-42.txt"
-      [
-        "The model we trained on Nov 27 (2000 rounds, seed 42) and played against \
-         in the game, before blocks. It plays much like the retrained one: the \
-         hider survives 82%.";
       ];
     stage "Blocks: hider learns the new map" "Dec 6" Rules.classic
       "models/history/blocks-phase1-upgraded.txt"
@@ -86,25 +76,62 @@ let stages =
          a block slows the hider less (0.85x instead of 0.6x).";
         "After 2000 more rounds the hunter caught up: running alone no longer works.";
       ];
-    stage ~explore:true "Trying to hold blocks" "Dec 6" Rules.rebalanced
-      "models/history/blocks-hold.round1200.txt"
-      [
-        "Shown with exploration noise on, the way it trained.";
-        "Grabbing needs Space held every step, so a random hider dropped blocks at \
-         once. We rewired the network to keep holding once it grabs: it carried \
-         blocks up to 43% of the time, then learned to stop, since carrying never \
-         helped it survive.";
-      ];
     stage "Rewarding shields" "Dec 6" Rules.rebalanced "models/history/blocks-shield.round500.txt"
       [
-        "Extra reward for every step a block is between the hider and the hunter.";
-        "The hider still prefers running to hiding behind blocks.";
+        "We rewired the hider to keep holding blocks, then paid it extra for \
+         every step a block is between it and the hunter.";
+        "It still prefers running to hiding behind blocks.";
       ];
     stage "Speed control" "Dec 6" Rules.current "models/blocks-throttle.txt"
       [
         "Moves used to be full speed in any direction, so an unsure hunter jiggled \
          back and forth. Now a small move is a slow one.";
         "Retrained 2000 rounds under the new rule.";
+        "But the hunter only sees where the hider is, not the walls: it runs \
+         straight at the hider and gets stuck pushing into walls.";
+      ];
+    stage ~explore:true "Seeing walls: ray sensors" "Dec 6" Rules.current
+      "models/history/blocks-rays.txt"
+      [
+        "Each side now casts 8 rays to feel how far the nearest wall or block \
+         is in each direction, then trained 2000 rounds.";
+        "The hunter catches more, but wedges itself into corners.";
+        "Shown with exploration noise, as in training.";
+      ];
+    stage ~explore:true "Rewarding the shortest path" "Dec 6" Rules.current
+      "models/history/blocks-path-shaping.txt"
+      [
+        "A grid search finds the shortest way around walls and blocks; the \
+         hunter earns reward each step it gets closer along that path.";
+        "From its rays alone it still cannot find the way out of a corner.";
+        "Shown with exploration noise, as in training.";
+      ];
+    stage ~explore:true "Following the path" "Dec 6" Rules.current "models/blocks-waypoint.txt"
+      [
+        "Both sides now also see which way the shortest path to the other \
+         starts. After 2000 rounds the hunter follows it around walls and never \
+         gets stuck: the hider survived 0 of 100 rounds.";
+        "Shown with exploration noise, as in training.";
+      ];
+    stage "Smoother moves" "Dec 6" Rules.fair "models/blocks-smooth.txt"
+      [
+        "Each side now decides 4 times a second instead of 20 and keeps going \
+         in between, and while training its random tries drift instead of \
+         being drawn fresh every step.";
+        "After 4000 more rounds neither side jiggles, and the hunter no \
+         longer hovers next to the hider: it slows down near it on 0.1% of \
+         steps, down from 76%.";
+        "Shown with the hunter only just faster than the hider (122 vs 120) \
+         and carrying at full speed: the hider survives 36% of 30 s rounds.";
+      ];
+    stage "Hider trains against a frozen hunter" "Dec 6" Rules.fair
+      "models/history/hider-detour3.txt"
+      [
+        "The hunter stopped learning so the hider had a fixed opponent; \
+         carrying no longer slowed it, rounds often started beside a block, \
+         and it was paid for detours its blocks forced on the hunter.";
+        "After 3000 rounds it survives 49% of 30 s rounds, but by running: \
+         it learned to let go of blocks, not to use them.";
       ];
   ]
 
@@ -219,14 +246,12 @@ let draw_stage_buttons stages index =
 
 (* ---------- playing ---------- *)
 
-(* [player rng ~explore ag] plays [ag]'s best moves, or samples them with
-   its exploration noise if [explore] *)
-let player rng ~explore ag : (module Strategy.S) =
-  if explore then
-    (module struct
-      let decide w e = Ppo.to_action (fst (Ppo.act rng ag (Ppo.observation ag w e)))
-    end)
-  else Trainer.best_player ag
+(* [player rng ~explore ~repeat ag] plays [ag]'s best moves, or samples
+   them with its exploration noise if [explore], deciding every [repeat]
+   steps as it trained to *)
+let player rng ~explore ~repeat ag =
+  Trainer.repeat ~every:repeat
+    (if explore then Trainer.noisy_player rng ag else Trainer.best_player ag)
 
 let time_limit = 30.
 
@@ -236,7 +261,7 @@ let new_round rng st (model : Weights.t) =
   let w = Spawn.randomize rng (Rules.apply st.rules map) in
   let side pick : (module Strategy.S) =
     match pick model with
-    | Some ag -> player rng ~explore:st.explore ag
+    | Some ag -> player rng ~explore:st.explore ~repeat:model.repeat ag
     | None -> (module Greedy_strategy)
   in
   let hider = side (fun (m : Weights.t) -> m.hider)
