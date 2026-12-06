@@ -108,7 +108,7 @@ let rows opps c =
    selected, and its rectangle in canvas pixels; also the row titles and
    their heights. Buttons that do not fit on a line wrap to the next. *)
 let layout opps c =
-  let y = ref (box_y +. 110.) in
+  let y = ref (box_y +. 50.) in
   let titles = ref [] in
   let buttons =
     List.concat_map
@@ -147,10 +147,9 @@ let draw_button label on r =
     (if on then Raylib.Color.white else ink)
 
 (* [draw_menu buttons titles error] fades the map behind it, then draws the
-   title, row titles, buttons and [error], if any *)
+   row titles, buttons and [error], if any *)
 let draw_menu buttons titles error =
   Raylib.draw_rectangle_rec (Raylib.Rectangle.create box_x box_y box_size box_size) fade;
-  text "hideseek" label_x (box_y +. 30.) 48 ink;
   List.iter (fun (t, y) -> text t label_x (y +. 10.) font ink) titles;
   List.iter (fun (_, label, on, r) -> draw_button label on r) buttons;
   Option.iter

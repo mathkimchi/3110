@@ -1,71 +1,71 @@
 open Hideseek
 
+let ink = Raylib.Color.create 0 0 128 255 (* navy, like the overlay text *)
 
-
+(* [draw_hud opponent ()] writes "M menu" in the empty pill at the right of
+   the top bar, and [opponent] under the time and status in the STATS panel,
+   in canvas pixels *)
+let draw_hud opponent () =
+  let label = "M menu" in
+  let w = Raylib.measure_text label 20 in
+  Raylib.draw_text label (1220 - (w / 2)) 62 20 ink;
+  Raylib.draw_text "Opponent:" 64 316 24 ink;
+  Raylib.draw_text opponent 64 350 20 ink
 
 (* one iteration per frame; once the game is over the world stops changing.
-   [start] is the game as it began, which R goes back to *)
-let rec loop sprites start g outcome =
-  if not (Raylib.window_should_close ()) then begin
+   [start] is the game as it began, which R goes back to. [true] if M asked
+   for the menu, [false] if the window was closed. [hud] draws on top *)
+let rec loop sprites hud start g outcome =
+  if Raylib.window_should_close () then false
+  else begin
     let g, outcome =
       if outcome = Game.Ongoing then Game.step g (Raylib.get_frame_time ())
       else (g, outcome)
     in
-    Display.draw sprites g outcome;
+    Display.draw ~extra:hud sprites g outcome;
     (* Raylib reads the keyboard while drawing; the strategies keep no memory
        between moves, so going back to [start] is a fresh round *)
-    if Raylib.is_key_pressed Raylib.Key.R then loop sprites start start Game.Ongoing
-    else loop sprites start g outcome
+    if Raylib.is_key_pressed Raylib.Key.M then true
+    else if Raylib.is_key_pressed Raylib.Key.R then loop sprites hud start start Game.Ongoing
+    else loop sprites hud start g outcome
   end
 
-(* seconds the hiders must survive; settable with --time *)
-let time_limit = ref 20.
+(* the menu's starting selections, which the flags change *)
+let start =
+  ref Menu.{ play_hunter = false; ai = None; map = Auto; time = 20. }
 
 let set_time t =
   if t <= 0. then raise (Arg.Bad "--time must be greater than 0");
-  time_limit := t
-
-(* the model file from --ai, whether --play gave you the hunter, and the
-   map from --map ([None]: pick one to suit the model) *)
-let ai_file = ref None
-let play_hunter = ref false
-let map = ref None
+  start := { !start with time = t }
 
 let speclist =
   [
     ( "--time",
       Arg.Float set_time,
-      "SECONDS  how long the hiders must survive to win (default 20)" );
+      "SECONDS  start the menu with this time limit (default 20)" );
     ( "--ai",
-      Arg.String (fun f -> ai_file := Some f),
-      "FILE  model saved by train --out to play against, e.g. \
-       --ai=models/2026-11-27-2000-rounds-seed-42.txt (default: the greedy AI)" );
+      Arg.String (fun f -> start := { !start with ai = Some f }),
+      "FILE  start the menu with this model saved by train --out as the \
+       opponent, e.g. --ai=models/2026-11-27-2000-rounds-seed-42.txt \
+       (default: the greedy AI)" );
     ( "--play",
-      Arg.Symbol ([ "hider"; "hunter" ], fun s -> play_hunter := s = "hunter"),
-      "  the side you play with the keyboard (default hider)" );
+      Arg.Symbol
+        ([ "hider"; "hunter" ], fun s -> start := { !start with play_hunter = s = "hunter" }),
+      "  start the menu with the side you play (default hider)" );
     ( "--map",
-      Arg.Symbol ([ "blocks"; "classic" ], fun s -> map := Some (s = "classic")),
-      "  the block map or the original one (default: classic for a model from \
-       before blocks, otherwise blocks)" );
+      Arg.Symbol
+        ( [ "blocks"; "classic" ],
+          fun s -> start := { !start with map = (if s = "classic" then Classic else Blocks) } ),
+      "  start the menu with the block map or the original one (default: \
+       classic for a model from before blocks, otherwise blocks)" );
   ]
 
 let usage = "game [--time=SECONDS] [--ai=FILE] [--play=hider|hunter] [--map=blocks|classic]"
 
-(* the --ai model, loaded before the window opens so a bad file fails right
-   away *)
-let model () =
-  Option.map
-    (fun f ->
-      try Weights.load f
-      with Sys_error m | Failure m ->
-        prerr_endline ("game: " ^ m);
-        exit 2)
-    !ai_file
-
-(* [opponent model side] plays [side] ("hider" or "hunter"): [model]'s
+(* [opponent c model side] plays [side] ("hider" or "hunter"): [model]'s
    network for it, or the greedy AI if there is no model or it has no
    network for that side *)
-let opponent (model : Weights.t option) side : (module Strategy.S) =
+let opponent (c : Menu.choices) (model : Weights.t option) side : (module Strategy.S) =
   match model with
   | None -> (module Greedy_strategy)
   | Some w -> (
@@ -73,41 +73,46 @@ let opponent (model : Weights.t option) side : (module Strategy.S) =
       | Some ag -> Trainer.best_player ag
       | None ->
           Printf.printf "note: %s has no %s network, so the greedy AI plays it\n%!"
-            (Option.get !ai_file) side;
+            (Option.value c.ai ~default:"the model") side;
           (module Greedy_strategy))
 
-(* a model from before blocks plays the map it learned on unless --map says
-   otherwise *)
-let classic_map (model : Weights.t option) =
-  match (!map, model) with
-  | Some c, _ -> c
-  | None, None -> false
-  | None, Some w ->
-      List.exists
-        (fun ag -> Ppo.version ag = Ppo.V1)
-        (Option.to_list w.hider @ Option.to_list w.hunter)
+(* [game_of c model] is the round [c] picks, against [model] *)
+let game_of (c : Menu.choices) model =
+  (* both maps are [ hider 0; hunter 1 ]: the keyboard drives the side
+     [c] names and [opponent] the other *)
+  let strategies : (module Strategy.S) list =
+    if c.play_hunter then [ opponent c model "hider"; (module User_input_strategy) ]
+    else [ (module User_input_strategy); opponent c model "hunter" ]
+  in
+  let world = if Menu.classic c model then World.classic else World.default in
+  Game.init ~time_limit:c.time world strategies
+
+(* [session sprites c] shows the menu starting from [c], then plays the round
+   it picks; M comes back here with the same picks *)
+let rec session sprites c =
+  match Menu.run sprites c with
+  | None -> ()
+  | Some (c, model) ->
+      let g = game_of c model in
+      let name =
+        match c.ai with
+        | None -> "Greedy"
+        | Some f -> Filename.remove_extension (Filename.basename f)
+      in
+      if loop sprites (draw_hud name) g g Game.Ongoing then session sprites c
 
 let () =
   Arg.parse speclist
     (fun a -> raise (Arg.Bad ("unexpected argument " ^ a)))
     usage;
-  let model = model () in
-  let strategies : (module Strategy.S) list =
-    if !play_hunter then [ opponent model "hider"; (module User_input_strategy) ]
-    else [ (module User_input_strategy); opponent model "hunter" ]
-  in
-  let world = if classic_map model then World.classic else World.default in
   (* a fixed-size window (min = max size) never shows up under some tiling
      compositors via xwayland-satellite; resizable windows do *)
   Raylib.set_config_flags Raylib.ConfigFlags.window_resizable;
-    Raylib.init_window 662 540 "hideseek";
+  Raylib.init_window 662 540 "hideseek";
   Raylib.set_target_fps 60;
   (* Raylib quits on Esc by default; Q matches the old terminal prototype *)
   Raylib.set_exit_key Raylib.Key.Q;
-    let sprites = Display.load_sprites () in (*load png images*)
-  (* both maps are [ hider 0; hunter 1 ]: the keyboard drives the side
-     --play names and [opponent] the other *)
-  let g = Game.init ~time_limit:!time_limit world strategies in
-  loop sprites g g Game.Ongoing;
-    Display.unload_sprites sprites; (*asset images*)
+  let sprites = Display.load_sprites () in (*load png images*)
+  session sprites !start;
+  Display.unload_sprites sprites; (*asset images*)
   Raylib.close_window ()
