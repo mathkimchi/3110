@@ -64,3 +64,9 @@ val next_waypoint : t -> from:Vec2d.t -> to_:Vec2d.t -> Vec2d.t option
     from cell to cell. If no point is clear (e.g. [from] is wedged between
     cells), the second point of the path, or its only one. [None] if there
     is no path. *)
+
+val route : t -> from:Vec2d.t -> to_:Vec2d.t -> (Vec2d.t * float) option
+(** [route g ~from ~to_] is [next_waypoint g ~from ~to_] together with how
+    far [to_] is: the straight distance if the way there is [clear],
+    otherwise [distance g ~from ~to_]; found with one search. [None] if
+    there is no path. *)

@@ -6,7 +6,9 @@
     (the block map) sees 7 and has policy 7-16-16-2, or 7-16-16-3 for a side
     that grabs, and value 7-16-16-16-1. V3 also senses the walls and blocks
     around it with 8 rays and sees 15: policy 15-32-32-2 (or -3) and value
-    15-32-32-32-1.
+    15-32-32-32-1. V4 also sees which way the shortest path to its opponent
+    starts and how long it is, 18 in all: policy 18-32-32-2 (or -3) and
+    value 18-32-32-32-1.
 
     Rollouts run the networks forward in OCaml ([Mlp.forward]); the
     training step (backprop and Adam) runs in PyTorch through
@@ -56,7 +58,8 @@ val flip_obs : float * float -> float array -> float array
     [observe_v2]) of the mirrored position: every x coordinate times [sx],
     every y coordinate times [sy], and the holding flag unchanged. The wall
     sensors of [observe_v3] are each multiplied by [1], [sx], [sy] or
-    [sx *. sy] (see [ray_features]). *)
+    [sx *. sy] (see [ray_features]). The waypoint direction of [observe_v4]
+    is an x, y pair and its path distance does not change. *)
 
 val obs_signs : float * float -> int -> float array
 (** [obs_signs g n] is what [flip_obs g] multiplies each entry of an
@@ -76,21 +79,24 @@ type agent
     per component); if [out] has a third entry, it also grabs ([a2 = 1.])
     with probability [sigmoid out.(2)]. It expects a return of
     [Mlp.forward value o].
-    RI: policy widths are 4-...-2, 7-...-2, 7-...-3, 15-...-2 or 15-...-3;
-    value widths are 4-...-1, 7-...-1 or 15-...-1 with the same input width
-    as the policy; [log_std] has 2 entries. *)
+    RI: policy widths are 4-...-2, or 7-...-, 15-...- or 18-... ending in 2
+    or 3; value widths are 4-...-1, 7-...-1, 15-...-1 or 18-...-1 with the
+    same input width as the policy; [log_std] has 2 entries. *)
 
-type version = V1 | V2 | V3
+type version = V1 | V2 | V3 | V4
 (** V1 agents see [observe] (4 numbers) and never grab; V2 agents see
     [observe_v2] (7 numbers) and may grab; V3 agents see [observe_v3] (15
-    numbers: V2's and the walls and blocks around them) and may grab. *)
+    numbers: V2's and the walls and blocks around them) and may grab; V4
+    agents see [observe_v4] (18 numbers: V3's and the way to the opponent)
+    and may grab. *)
 
 val init : ?version:version -> ?grab:bool -> Random.State.t -> agent
 (** [init ~version ~grab rng] is a fresh agent of [version] (default [V1]),
     with a grab output if [grab] (default [false]), weights drawn from [rng]
     and standard deviation [1.]: 4-5-5-2 / 4-16-16-16-1 for [V1],
     7-16-16-2 (or -3) / 7-16-16-16-1 for [V2], 15-32-32-2 (or -3) /
-    15-32-32-32-1 for [V3]. [init rng] draws exactly
+    15-32-32-32-1 for [V3], 18-32-32-2 (or -3) / 18-32-32-32-1 for [V4].
+    [init rng] draws exactly
     what it did before V2 existed. A grabbing agent starts with
     [encourage_holding] applied.
     Raises [Invalid_argument] if [grab] is true for a [V1] agent. *)
@@ -106,14 +112,15 @@ val encourage_holding : ?strength:float -> agent -> agent
     block then tends to keep holding it, so carrying for a while can happen
     by chance and be learned. Those two units no longer affect the move;
     everything else is unchanged.
-    Raises [Invalid_argument] if [ag] is not a V2 or V3 agent that grabs. *)
+    Raises [Invalid_argument] if [ag] is not a V2 or later agent that
+    grabs. *)
 
 val version : agent -> version
-(** [version ag] is [V1] if [ag]'s networks take 4 inputs, [V2] if 7 and
-    [V3] if 15. *)
+(** [version ag] is [V1] if [ag]'s networks take 4 inputs, [V2] if 7, [V3]
+    if 15 and [V4] if 18. *)
 
 val rank : version -> int
-(** [rank v] is [1], [2] or [3] for [V1], [V2] or [V3]: newer versions rank
+(** [rank v] is [1], [2], [3] or [4] for [V1] to [V4]: newer versions rank
     higher. *)
 
 val grabs : agent -> bool
@@ -176,9 +183,22 @@ val observe_v3 : World.t -> Entity.t -> float array
 (** [observe_v3 w e] is [observe_v2 w e] followed by
     [ray_features (rays w e)]: 15 numbers. *)
 
+val waypoint : World.t -> Entity.t -> Vec2d.t * float
+(** [waypoint w e] is [(d, dist)]: [d] is the unit vector from [e]'s center
+    toward [Pathfind.next_waypoint] (on [Pathfind.for_entity w e]) to the
+    center of the closest living entity of the other role (as in
+    [observe]), and [dist] is how far that entity is ([Pathfind.route])
+    divided by [arena]. [d] is [Vec2d.zero] if there is no path, with the
+    straight distance, and [(Vec2d.zero, 0.)] if there is no such entity. *)
+
+val observe_v4 : World.t -> Entity.t -> float array
+(** [observe_v4 w e] is [observe_v3 w e] followed by [dx; dy; dist] where
+    [((dx, dy), dist) = waypoint w e]: 18 numbers. *)
+
 val observation : agent -> World.t -> Entity.t -> float array
 (** [observation ag w e] is [observe w e] for a V1 agent, [observe_v2 w e]
-    for a V2 agent and [observe_v3 w e] for a V3 agent: what [ag] sees. *)
+    for V2, [observe_v3 w e] for V3 and [observe_v4 w e] for V4: what [ag]
+    sees. *)
 
 val log_prob : mean:float array -> log_std:float array -> float array -> float
 (** [log_prob ~mean ~log_std a] is the log density of [a] under independent

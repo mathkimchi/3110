@@ -20,6 +20,7 @@ let python = ref None
 let classic = ref false
 let upgrade = ref false
 let rays = ref false
+let waypoint = ref false
 let reset_noise = ref false
 let log = ref None
 let encourage = ref false
@@ -126,6 +127,10 @@ let speclist =
       " give the networks wall sensors (V3, see Ppo.observe_v3): fresh \
        networks are V3, and with --upgrade loaded V1 and V2 networks become \
        V3 networks whose best moves are the same, and learn from there" );
+    ( "--waypoint",
+      Arg.Set waypoint,
+      " like --rays, and also show the networks which way the shortest path \
+       to the opponent starts and how long it is (V4, see Ppo.observe_v4)" );
     ( "--reset-noise",
       Arg.Set reset_noise,
       " start the loaded networks' exploration noise over at a fresh network's \
@@ -158,7 +163,7 @@ let usage =
   "train [--rounds=N] [--time=SECONDS] [--seed=N] [--hider=ppo|greedy] \
    [--hunter=ppo|greedy] [--speed=X] [--batch=N] [--out=FILE] [--in=FILE] \
    [--hider-in=FILE] [--hunter-in=FILE] [--python=CMD] [--map=blocks|classic] \
-   [--upgrade] [--rays] [--reset-noise] [--log=FILE] [--encourage-holding] \
+   [--upgrade] [--rays] [--waypoint] [--reset-noise] [--log=FILE] [--encourage-holding] \
    [--checkpoint-every=N] [--shield-bonus=X] [--jitter=X] [--path-shaping=X] [--rules=classic|rebalanced|current]"
 
 (* [checkpoint_name out n] is where the checkpoint after round [n] of a run
@@ -360,7 +365,7 @@ let fail msg =
   prerr_endline usage;
   exit 2
 
-let version_name = function Ppo.V1 -> "V1" | Ppo.V2 -> "V2" | Ppo.V3 -> "V3"
+let version_name = function Ppo.V1 -> "V1" | Ppo.V2 -> "V2" | Ppo.V3 -> "V3" | Ppo.V4 -> "V4"
 
 (* the agent a side starts from: [None] if it is greedy, otherwise the one in
    [loaded] (upgraded to V2, or V3 with --rays, if --upgrade) or a fresh one
@@ -368,7 +373,7 @@ let version_name = function Ppo.V1 -> "V1" | Ppo.V2 -> "V2" | Ppo.V3 -> "V3"
    map; only the hider can grab, and only on the block map *)
 let start_agent rng name ~ppo ~loaded =
   let grab = name = "hider" in
-  let target = if !rays then Ppo.V3 else Ppo.V2 in
+  let target = if !waypoint then Ppo.V4 else if !rays then Ppo.V3 else Ppo.V2 in
   match (ppo, loaded) with
   | false, None -> None
   | false, Some _ ->
@@ -385,7 +390,7 @@ let start_agent rng name ~ppo ~loaded =
           Printf.printf "note: the %s network is already %s, nothing to upgrade\n" name
             (version_name v);
           Some ag
-      | false, (Ppo.V2 | Ppo.V3) when !encourage && Ppo.grabs ag ->
+      | false, (Ppo.V2 | Ppo.V3 | Ppo.V4) when !encourage && Ppo.grabs ag ->
           Printf.printf "rewired the %s network to keep holding blocks\n" name;
           Some (Ppo.encourage_holding ag)
       | false, Ppo.V1 when not !classic ->
@@ -398,7 +403,7 @@ let start_agent rng name ~ppo ~loaded =
   | true, None ->
       if (if grab then hider_file () else hunter_file ()) <> None then
         Printf.printf "note: the file has no %s network, starting it fresh\n" name;
-      if !rays then Some (Ppo.init ~version:Ppo.V3 ~grab:(grab && not !classic) rng)
+      if !rays || !waypoint then Some (Ppo.init ~version:target ~grab:(grab && not !classic) rng)
       else if !classic then Some (Ppo.init rng)
       else Some (Ppo.init ~version:Ppo.V2 ~grab rng)
 
@@ -436,7 +441,7 @@ let () =
     (file_opt "hunter-in" !hunter_in)
     (if !classic then "classic" else "blocks")
     (if !upgrade then " --upgrade" else "")
-    (if !rays then " --rays" else "")
+    ((if !rays then " --rays" else "") ^ if !waypoint then " --waypoint" else "")
     !shield !jitter !path_shaping !rules.name Trainer.dt;
   List.iter
     (fun (f, (w : Weights.t)) -> Printf.printf "loaded %s (saved by a run with --seed=%d)\n" f w.seed)

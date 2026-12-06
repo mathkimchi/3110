@@ -1454,7 +1454,7 @@ let ppo_v2_tests =
       let jump = (Ppo.mean ag o1).(2) -. (Ppo.mean ag o0).(2) in
       assert_bool (Printf.sprintf "jump %f" jump) (Float.abs (jump -. Ppo.hold_bonus) < 0.5) );
     ( "encourage_holding rejects agents that cannot grab" >:: fun _ ->
-      assert_raises (Invalid_argument "Ppo.encourage_holding: not a V2 or V3 agent that grabs") (fun () ->
+      assert_raises (Invalid_argument "Ppo.encourage_holding: not a V2 or later agent that grabs") (fun () ->
           Ppo.encourage_holding (Ppo.init ~version:Ppo.V2 (Random.State.make [| 1 |]))) );
     ( "upgrade rejects a V2 agent" >:: fun _ ->
       assert_raises (Invalid_argument "Ppo.upgrade: agent is already at that version or newer") (fun () ->
@@ -2003,8 +2003,114 @@ let path_shaping_tests =
       assert_floats hunter (Array.map (fun d -> -.d) hider) );
   ]
 
+(* ---------- Ppo V4: the way to the opponent ---------- *)
+
+let v4_hunter () = Ppo.init ~version:Ppo.V4 (Random.State.make [| 6 |])
+let hunter_of w = List.nth (World.entities w) 1
+
+let fixed_samples18 ag =
+  let rng = Random.State.make [| 14 |] in
+  let f () = Random.State.float rng 1. -. 0.5 in
+  Array.init 600 (fun _ ->
+      let obs = Array.init 18 (fun i -> if i = 6 then Float.round (f () +. 0.5) else f ()) in
+      let act, logp = Ppo.act rng ag obs in
+      { Ppo.obs; act; logp; adv = 3. *. f (); ret = f () +. 0.5 })
+
+let ppo_v4_tests =
+  [
+    ( "init V4: 18 inputs" >:: fun _ ->
+      let ag = v4_hunter () in
+      assert_equal Ppo.V4 (Ppo.version ag);
+      assert_equal 2 (Array.length (Ppo.mean ag (Array.make 18 0.1))) );
+    ( "waypoint with a clear line: straight at the opponent, straight distance" >:: fun _ ->
+      let w = standoff World.classic (v 300. 50.) (v 50. 50.) in
+      let d, dist = Ppo.waypoint w (hunter_of w) in
+      assert_vec ~x:1. ~y:0. d;
+      assert_equal ~cmp:feq ~printer:string_of_float (250. /. 400.) dist );
+    ( "waypoint behind the middle wall: around it, path distance" >:: fun _ ->
+      let w = standoff World.classic west east in
+      let u = hunter_of w in
+      let d, dist = Ppo.waypoint w u in
+      assert_bool "has a vertical part" (Float.abs d.y > 0.3);
+      assert_equal ~cmp:feq ~printer:string_of_float 1. (Vec2d.len d);
+      let want = Option.get (Pathfind.distance (Pathfind.for_entity w u) ~from:east ~to_:west) in
+      assert_equal ~cmp:feq ~printer:string_of_float (want /. 400.) dist );
+    ( "waypoint for a hider points along the path to the hunter" >:: fun _ ->
+      let w = standoff World.classic west east in
+      let d, _ = Ppo.waypoint w (List.hd (World.entities w)) in
+      assert_bool "vertical" (Float.abs d.y > 0.3) );
+    ( "waypoint with no opponent alive is zero" >:: fun _ ->
+      let w = standoff World.classic west east in
+      let w = World.with_entities w (List.map (fun (e : Entity.t) -> if e.role = Hider then dead e else e) (World.entities w)) in
+      let d, dist = Ppo.waypoint w (hunter_of w) in
+      assert_vec ~x:0. ~y:0. d;
+      assert_equal ~cmp:feq 0. dist );
+    ( "observe_v4 is observe_v3 then the waypoint" >:: fun _ ->
+      let w = spawn 4 in
+      let u = hunter_of w in
+      let o = Ppo.observe_v4 w u and d, dist = Ppo.waypoint w u in
+      assert_equal 18 (Array.length o);
+      assert_floats (Ppo.observe_v3 w u) (Array.sub o 0 15);
+      assert_floats [| d.x; d.y; dist |] (Array.sub o 15 3);
+      assert_equal 18 (Array.length (Ppo.observation (v4_hunter ()) w u)) );
+    ( "obs_signs of 18: the waypoint is an x, y pair, its distance unchanged" >:: fun _ ->
+      assert_floats [| -1.; 1.; 1. |] (Array.sub (Ppo.obs_signs (-1., 1.) 18) 15 3);
+      assert_floats [| 1.; -1.; 1. |] (Array.sub (Ppo.obs_signs (1., -1.) 18) 15 3);
+      assert_floats (Ppo.obs_signs (-1., -1.) 15) (Array.sub (Ppo.obs_signs (-1., -1.) 18) 0 15) );
+    ( "observe_v4 of a mirrored world: distance always, direction on a clear line" >:: fun _ ->
+      (* when two ways around a wall are equally short, the path search may
+         pick a different one in the mirror, so only compare the direction
+         when the opponent is in plain sight *)
+      for_all_spawns (fun seed w ->
+          List.iter
+            (fun g ->
+              let w' = mirror_world g w in
+              List.iter2
+                (fun (e : Entity.t) e' ->
+                  let o = Ppo.flip_obs g (Ppo.observe_v4 w e) and o' = Ppo.observe_v4 w' e' in
+                  let msg = string_of_int seed in
+                  assert_equal ~msg ~cmp:feq ~printer:string_of_float o.(17) o'.(17);
+                  let other = List.find (fun (x : Entity.t) -> x.role <> e.role) (World.entities w) in
+                  if Pathfind.clear (Pathfind.for_entity w e) (center e) (center other) then
+                    assert_equal ~msg ~cmp:float_arrays_eq ~printer:float_array_printer
+                      (Array.sub o 15 2) (Array.sub o' 15 2))
+                (World.entities w) (World.entities w'))
+            Ppo.flips) );
+    ( "upgrade V3 to V4 plays and values exactly like the V3 agent" >:: fun _ ->
+      let old = v3_hider () in
+      let up = Ppo.upgrade ~target:Ppo.V4 (Random.State.make [| 9 |]) old in
+      assert_equal Ppo.V4 (Ppo.version up);
+      assert_bool "still grabs" (Ppo.grabs up);
+      List.iter
+        (fun seed ->
+          let w = spawn seed in
+          let e = List.hd (World.entities w) in
+          assert_floats (Ppo.mean old (Ppo.observe_v3 w e)) (Ppo.mean up (Ppo.observe_v4 w e));
+          assert_equal ~cmp:feq ~printer:string_of_float
+            (Ppo.value old (Ppo.observe_v3 w e))
+            (Ppo.value up (Ppo.observe_v4 w e)))
+        (List.init 20 Fun.id) );
+    ( "a V4 agent saves and loads back the same" >:: fun _ ->
+      with_temp (fun file ->
+          let ag = v4_hunter () in
+          Weights.save file { seed = 1; hider = None; hunter = Some ag };
+          let back = Option.get (Weights.load file).hunter in
+          assert_equal Ppo.V4 (Ppo.version back);
+          let o = Array.init 18 (fun i -> 0.05 *. float i) in
+          assert_floats (Ppo.mean ag o) (Ppo.mean back o)) );
+    torch "V4: PyTorch losses and asymmetry match the OCaml ones" (fun b ->
+      let ag = Ppo.init ~version:Ppo.V4 ~grab:true (Random.State.make [| 5 |]) in
+      let s = fixed_samples18 ag in
+      let l = Ppo.update b (Random.State.make [| 3 |]) (Ppo.learner ag) s in
+      let (p, v), (sp, sv) = Ppo.torch_losses b l s in
+      let p', v' = Ppo.losses l s and sp', sv' = Ppo.symmetry_loss l s in
+      List.iter
+        (fun (name, want, got) -> assert_equal ~msg:name ~cmp:feq ~printer:string_of_float want got)
+        [ ("policy", p', p); ("value", v', v); ("policy asym", sp', sp); ("value asym", sv', sv) ] );
+  ]
+
 let suite =
-  "hideseek" >::: [ "pathfind" >::: pathfind_tests; "path_shaping" >::: path_shaping_tests; "chase" >::: chase_tests; "ppo_v3" >::: ppo_v3_tests; "rules" >::: rules_tests; "vec2d" >::: vec2d_tests; "rect" >::: rect_tests; "physics" >::: physics_tests; "game" >::: game_tests;
+  "hideseek" >::: [ "pathfind" >::: pathfind_tests; "ppo_v4" >::: ppo_v4_tests; "path_shaping" >::: path_shaping_tests; "chase" >::: chase_tests; "ppo_v3" >::: ppo_v3_tests; "rules" >::: rules_tests; "vec2d" >::: vec2d_tests; "rect" >::: rect_tests; "physics" >::: physics_tests; "game" >::: game_tests;
     "shift" >::: shift_tests; "blocks" >::: block_tests; "maps" >::: map_tests;
     "block_spawn" >::: block_spawn_tests; "grab_keys" >::: grab_key_tests;
     "render_blocks" >::: render_block_tests; "widen" >::: widen_tests;

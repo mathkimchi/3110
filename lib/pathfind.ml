@@ -232,12 +232,16 @@ let rec length = function
 
 let distance g ~from ~to_ = Option.map length (path g ~from ~to_)
 
-let next_waypoint g ~from ~to_ =
-  if clear g from to_ then Some to_
+let route g ~from ~to_ =
+  if clear g from to_ then Some (to_, Vec2d.dist from to_)
   else
     match path g ~from ~to_ with
     | None -> None
     | Some points -> (
+        let d = length points in
         match List.find_opt (clear g from) (List.rev (points @ [ to_ ])) with
-        | Some p -> Some p
-        | None -> ( match points with _ :: p :: _ | p :: _ -> Some p | [] -> None))
+        | Some p -> Some (p, d)
+        | None -> (
+            match points with _ :: p :: _ | p :: _ -> Some (p, d) | [] -> None))
+
+let next_waypoint g ~from ~to_ = Option.map fst (route g ~from ~to_)

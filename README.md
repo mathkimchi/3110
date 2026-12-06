@@ -42,12 +42,15 @@ without blocks.
 `models/2026-11-27-2000-rounds-seed-42.txt` is a trained hider and hunter
 saved from a 2000-round run with `--seed=42`, from before blocks.
 `models/blocks-rebalance-ppo-vs-ppo.txt` and `models/blocks-throttle.txt`
-are trained on the block map (see "How the game evolved" below). The menu
+are trained on the block map (see "How the game evolved" below), and
+`models/blocks-waypoint.txt` also sees the walls and the shortest path to its
+opponent, so its hunter goes around walls. The menu
 lists only the files directly in `models/`; the models and checkpoints the
 showcase plays are in `models/history/`. Models
 from before blocks (V1, 4 inputs) cannot see blocks or grab, which is why
 Auto plays them on the classic map. Models trained on the block map (V2,
-7 inputs) play the block map.
+7 inputs; V3, 15 with wall sensors; V4, 18 with the path) play the block
+map.
 
 The game version from before blocks is tagged `v1-classic`.
 
@@ -135,7 +138,7 @@ learn to use the new inputs:
 
 ```sh
 dune exec bin/train.exe -- --in=models/blocks-throttle.txt --upgrade --rays \
-  --speed=inf --rounds=2000 --out=models/blocks-rays.txt
+  --speed=inf --rounds=2000 --out=models/history/blocks-rays.txt
 ```
 
 `--path-shaping=X` (off by default; `0.5` is a suggested value) rewards the
@@ -148,8 +151,19 @@ walking around a wall instead of pushing into it. Finding the path every
 step makes training about 3.5x slower.
 
 ```sh
-dune exec bin/train.exe -- --in=models/blocks-rays.txt --rays --path-shaping=0.5 \
-  --speed=inf --rounds=2000 --out=models/blocks-path-shaping.txt
+dune exec bin/train.exe -- --in=models/history/blocks-rays.txt --rays --path-shaping=0.5 \
+  --speed=inf --rounds=2000 --out=models/history/blocks-path-shaping.txt
+```
+
+Rays and the path reward alone were not enough: the hunter still got
+wedged in corners. `--waypoint` (V4) also shows each network which way the
+shortest path to its opponent starts and how long it is (see
+`Ppo.observe_v4`); the network still decides how to move. With it the
+hunter follows the path around walls and stops getting stuck:
+
+```sh
+dune exec bin/train.exe -- --in=models/history/blocks-path-shaping.txt --upgrade \
+  --waypoint --path-shaping=0.5 --speed=inf --rounds=2000 --out=models/blocks-waypoint.txt
 ```
 
 `Pathfind` finds shortest paths around walls and blocks on a grid of the
@@ -180,8 +194,9 @@ and `eval.exe`) picks which to play by:
 
 `showcase.exe` plays our models in the order we made them, each on its map
 and under the rules it trained with, with a caption saying what changed:
-first the classic map learned from scratch (checkpoints after 0, 250, 500,
-1000 and 2000 rounds), then each stage of the block map.
+first the classic map learned from scratch (checkpoints after 0, 250 and
+2000 rounds), then each stage of the block map, up to the hunter learning
+to find its way around walls.
 
 ```sh
 dune exec bin/showcase.exe

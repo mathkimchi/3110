@@ -58,7 +58,7 @@ let () =
     | Some ag ->
         Printf.printf "%s: %s network (V%d%s)\n" name
           (Option.get !ai)
-          (match Ppo.version ag with Ppo.V1 -> 1 | Ppo.V2 -> 2 | Ppo.V3 -> 3)
+          (Ppo.rank (Ppo.version ag))
           (if Ppo.grabs ag then ", grabs" else "");
         Trainer.best_player ag
     | None when !chase ->
