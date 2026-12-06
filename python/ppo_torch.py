@@ -25,16 +25,21 @@ each request:
   <raw little-endian float64s>
 
   keys: floats         how many float64s follow the line
-        policy, value  layer widths, e.g. 4,5,5,2
+        policy, value  layer widths, e.g. 4,5,5,2 or 7,16,16,3 (a third policy
+                       output is the grab logit)
         n              number of samples
         epochs, minibatch, steps (Adam steps taken so far)
         clip, lr, beta1, beta2, eps, symmetry
-        flips          the mirrorings as signs, e.g. -1,1;1,-1;-1,-1
+        flips          each mirroring as the sign it multiplies every observation
+                       entry by, e.g. -1,1,-1,1;1,-1,1,-1;-1,-1,-1,-1; its first
+                       two entries are the signs of x and y
 
   floats, in order:
-    policy params (w1 b1 w2 b2 ... row-major, then log_std), its Adam m, v
+    policy params (w1 b1 w2 b2 ... row-major, then log_std (2)), its Adam m, v
     value params, its Adam m, v
-    n samples of: obs (4), act (2), logp, adv (already normalized), ret
+    n samples of: obs (policy input width), act (policy output width: the
+      move x, y, then the grab as 0 or 1 if there is one), logp, adv (already
+      normalized), ret
     epochs * n sample indices, the order of each epoch
 
 It replies with
@@ -52,6 +57,7 @@ import sys
 
 import numpy as np
 import torch
+import torch.nn.functional as F
 
 torch.set_num_threads(1)  # the matrices are tiny; threads only add overhead
 DTYPE = torch.float64
@@ -80,19 +86,21 @@ def asymmetry(ps, x, flips, out_sign):
     and the mirrored output, averaged over flips (see Ppo.symmetry_loss)."""
     y = forward(ps, x)
     total = 0.0
-    for sx, sy in flips:
-        gx = x * torch.tensor([sx, sy, sx, sy], dtype=DTYPE)
-        gy = torch.tensor(out_sign(sx, sy), dtype=DTYPE)
+    for signs in flips:
+        gx = x * torch.tensor(signs, dtype=DTYPE)
+        gy = torch.tensor(out_sign(signs[0], signs[1], y.shape[1]), dtype=DTYPE)
         total = total + torch.mean((forward(ps, gx) - y * gy) ** 2)
     return total / len(flips)
 
 
 def policy_loss(pp, x, a, old_logp, adv, clip):
     mlp, log_std = pp[:-1], pp[-1]
-    mu = forward(mlp, x)
-    z = (a - mu) / torch.exp(log_std)
-    d = a.shape[1]
-    logp = torch.sum(-0.5 * z * z - log_std, dim=1) - 0.5 * d * math.log(2 * math.pi)
+    out = forward(mlp, x)
+    z = (a[:, 0:2] - out[:, 0:2]) / torch.exp(log_std)
+    logp = torch.sum(-0.5 * z * z - log_std, dim=1) - math.log(2 * math.pi)
+    if out.shape[1] == 3:  # the grab: 1 with probability sigmoid(logit)
+        logit, g = out[:, 2], a[:, 2]
+        logp = logp + g * F.logsigmoid(logit) + (1 - g) * F.logsigmoid(-logit)
     ratio = torch.exp(logp - old_logp)
     clipped = torch.clamp(ratio, 1 - clip, 1 + clip)
     return -torch.mean(torch.minimum(ratio * adv, clipped * adv))
@@ -130,26 +138,30 @@ def update(fields, data):
     clip, lr = float.fromhex(fields["clip"]), float.fromhex(fields["lr"])
     beta1, beta2 = float.fromhex(fields["beta1"]), float.fromhex(fields["beta2"])
     eps, coef = float.fromhex(fields["eps"]), float.fromhex(fields["symmetry"])
-    flips = [tuple(int(s) for s in f.split(",")) for f in fields["flips"].split(";")]
+    flips = [[int(s) for s in f.split(",")] for f in fields["flips"].split(";")]
+    n_obs, n_act = psizes[0], psizes[-1]
+    width = n_obs + n_act + 3
 
-    pshapes = [s for layer in numel(psizes) for s in layer] + [(psizes[-1],)]
+    pshapes = [s for layer in numel(psizes) for s in layer] + [(2,)]
     vshapes = [s for layer in numel(vsizes) for s in layer]
     r = Reader(data)
     groups = [r.tensors(pshapes) for _ in range(3)] + [r.tensors(vshapes) for _ in range(3)]
     pp, pm, pv, vp, vm, vv = groups
-    samples = torch.tensor(r.take(9 * n), dtype=DTYPE).reshape(n, 9)
+    samples = torch.tensor(r.take(width * n), dtype=DTYPE).reshape(n, width)
     order = torch.tensor(r.take(epochs * n), dtype=torch.int64).reshape(epochs, n)
     if r.pos != len(data):
         raise ValueError("request has too many floats")
     for p in pp + vp:
         p.requires_grad_(True)
 
-    policy_flip = lambda sx, sy: [sx, sy]
-    value_flip = lambda sx, sy: [1]
+    # the move mirrors, the grab logit and the value do not
+    policy_flip = lambda sx, sy, k: [sx, sy] + [1] * (k - 2)
+    value_flip = lambda sx, sy, k: [1] * k
+    a0, a1 = n_obs, n_obs + n_act
 
     def objective(batch):
-        x, a = batch[:, 0:4], batch[:, 4:6]
-        logp, adv, ret = batch[:, 6], batch[:, 7], batch[:, 8]
+        x, a = batch[:, 0:a0], batch[:, a0:a1]
+        logp, adv, ret = batch[:, a1], batch[:, a1 + 1], batch[:, a1 + 2]
         p = policy_loss(pp, x, a, logp, adv, clip) + coef * asymmetry(pp[:-1], x, flips, policy_flip)
         v = value_loss(vp, x, ret) + coef * asymmetry(vp, x, flips, value_flip)
         # the two networks share no parameters, so one backward gives each
@@ -157,10 +169,10 @@ def update(fields, data):
         return p + v
 
     with torch.no_grad():
-        x = samples[:, 0:4]
+        x = samples[:, 0:a0]
         before = [
-            policy_loss(pp, x, samples[:, 4:6], samples[:, 6], samples[:, 7], clip),
-            value_loss(vp, x, samples[:, 8]),
+            policy_loss(pp, x, samples[:, a0:a1], samples[:, a1], samples[:, a1 + 1], clip),
+            value_loss(vp, x, samples[:, a1 + 2]),
             asymmetry(pp[:-1], x, flips, policy_flip),
             asymmetry(vp, x, flips, value_flip),
         ]

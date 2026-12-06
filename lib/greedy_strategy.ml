@@ -14,7 +14,7 @@ let closest from (targets : Entity.t list) =
       | _ -> Some (t, d))
     None targets
 
-let decide w (e : Entity.t) =
+let direction w (e : Entity.t) =
   let me = center e in
   let targets =
     World.entities_by_role w (opponent_role e.role)
@@ -27,3 +27,5 @@ let decide w (e : Entity.t) =
       match e.role with
       | Hunter -> toward
       | Hider -> Vec2d.scale (-1.) toward)
+
+let decide w e = Strategy.move (direction w e)

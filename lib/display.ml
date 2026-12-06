@@ -10,13 +10,19 @@ let string_of_role = function
   | Entity.Hunter -> "Hunter"
 
 let render g o =
+  let w = Game.world g in
   let line (e : Entity.t) =
-    Printf.sprintf "%s %d: %s" (string_of_role e.role) e.id (coords e)
+    let carry =
+      match World.held_block w e.id with
+      | Some i -> Printf.sprintf " carrying block %d" i
+      | None -> ""
+    in
+    Printf.sprintf "%s %d: %s%s" (string_of_role e.role) e.id (coords e) carry
   in
   let time = Printf.sprintf "Time left: %.1f" (Game.time_left g) in
   let status = "Status: " ^ string_of_outcome o in
   String.concat "\n"
-    (List.map line (World.entities (Game.world g)) @ [ time; status ])
+    (List.map line (World.entities w) @ [ time; status ])
 
 
 let wall_color = Raylib.Color.create 192 136 88 255
@@ -33,7 +39,12 @@ let color_of_role = function
   | Entity.Hunter -> camel_color
   | Entity.Hider -> cactus_color
 
-type sprites = { camel : Raylib.Texture.t option; cactus : Raylib.Texture.t option; overlay:  Raylib.Texture.t option}
+type sprites = {
+  camel : Raylib.Texture.t option;
+  cactus : Raylib.Texture.t option;
+  overlay : Raylib.Texture.t option;
+  block : Raylib.Texture.t option;
+}
 
 (* [load_png path] is the picture in file [path], or [None] if there is no
    such file. *)
@@ -45,12 +56,13 @@ let load_png path =
   end
   else None
 let load_sprites () =
-  { camel = load_png "assets/camel.png"; cactus = load_png "assets/cactus.png";  overlay = load_png "assets/overlay.png"; }
+  { camel = load_png "assets/camel.png"; cactus = load_png "assets/cactus.png";  overlay = load_png "assets/overlay.png"; block = load_png "assets/block.png" }
 
 let unload_sprites s =
   Option.iter Raylib.unload_texture s.camel;
   Option.iter Raylib.unload_texture s.cactus;
-  Option.iter Raylib.unload_texture s.overlay
+  Option.iter Raylib.unload_texture s.overlay;
+  Option.iter Raylib.unload_texture s.block
 (* [sprite_of_role s r] is the picture for side [r], if [s] has one. *)
 let sprite_of_role s = function
   | Entity.Hunter -> s.camel
@@ -85,6 +97,24 @@ let draw_entity s (e : Entity.t) =
   | None -> draw_rect (color_of_role e.role) (on_screen (Entity.hitbox e))
 
 
+let block_color = Raylib.Color.create 236 200 132 255 (* sand *)
+let held_color = cactus_color
+
+(* [draw_blocks s w] draws the blocks of [w] as the block picture from [s]
+   or sand-colored squares; a carried block gets a green outline. *)
+let draw_blocks s w =
+  List.iteri
+    (fun i b ->
+      let r = on_screen b in
+      (match s.block with
+      | Some tex -> draw_png tex r
+      | None -> draw_rect block_color r);
+      if World.carrier w i <> None then
+        Raylib.draw_rectangle_lines_ex
+          (Raylib.Rectangle.create r.pos.x r.pos.y r.w r.h)
+          4. held_color)
+    (World.blocks w)
+
 (* the size of overlay.png; everything is placed in these pixels *)
 let canvas_w = 1324.
 let canvas_h = 1080.
@@ -116,6 +146,7 @@ let draw ?(extra = fun () -> ()) sprites g outcome =
   Raylib.clear_background Raylib.Color.raywhite;
   Raylib.begin_mode_2d (fit_camera ());
   List.iter (fun w -> draw_rect wall_color (on_screen w)) (World.walls (Game.world g));
+  draw_blocks sprites (Game.world g);
   List.iter (draw_entity sprites) (World.entities (Game.world g));
   Option.iter (fun tex -> Raylib.draw_texture tex 0 0 Raylib.Color.white) sprites.overlay;
   let time_text = Printf.sprintf "Time: %.1f" (Game.time_left g) in

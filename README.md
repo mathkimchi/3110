@@ -19,6 +19,14 @@ dune exec bin/main.exe -- --time=30
 ```
 
 You play the hider with W/A/S/D or the arrow keys, against a greedy hunter.
+
+The default map has four sand-colored **blocks**, one in each quadrant. As
+the hider, hold **Space** next to a block (within 4 units) to grab it: it
+moves with you as a shield while you keep Space held, and you move at 0.85x
+speed. Let go of Space to drop it. Blocks stop hunters, but only touching
+the hider's own body catches it. `--map=classic` plays the original map
+without blocks.
+
 To play against an AI trained by `train.exe` instead, give `--ai` a file saved
 with `--out`. `--play` picks your side (default hider); the AI plays the other
 side with its trained network, or greedily if the file has none for that side.
@@ -32,7 +40,12 @@ dune exec bin/main.exe -- --ai=models/2026-11-27-2000-rounds-seed-42.txt --play=
 ```
 
 `models/2026-11-27-2000-rounds-seed-42.txt` is a trained hider and hunter
-saved from a 2000-round run with `--seed=42`.
+saved from a 2000-round run with `--seed=42`, from before blocks. Models
+from before blocks (V1, 4 inputs) cannot see blocks or grab, so `main.exe`
+plays them on the classic map unless `--map=blocks` says otherwise. Models
+trained on the block map (V2, 7 inputs) play the block map.
+
+The game version from before blocks is tagged `v1-classic`.
 
 In the game, press R to restart the round and Q to quit.
 
@@ -75,6 +88,37 @@ dune exec bin/train.exe -- --in=nn.txt --out=nn.txt
 
 Without `--out` nothing is saved. The file holds the seed and the networks of
 the sides that were PPO. `--out` and `--in` need at least one PPO side.
+
+`--map` picks the map to train on: `blocks` (the default) or `classic`. On the
+block map, fresh networks are V2: they also see the closest block and
+whether they carry one, and the hider's policy has a third output, the
+chance to grab. `--upgrade` turns the V1 networks it loads into V2 networks
+whose best moves are exactly the old ones (their exploration noise starts
+over, so they try new moves on the new map), so training continues from
+there instead of from scratch. `--hider-in` and `--hunter-in` take one
+side's network from a different file than `--in`:
+
+```sh
+# teach the old hider about blocks, against the greedy hunter first
+dune exec bin/train.exe -- --in=models/2026-11-27-2000-rounds-seed-42.txt \
+  --upgrade --hunter=greedy --speed=inf --rounds=1000 --out=blocks.txt
+# then both sides: that hider, and the old hunter upgraded
+dune exec bin/train.exe -- --hider-in=blocks.txt \
+  --hunter-in=models/2026-11-27-2000-rounds-seed-42.txt --upgrade \
+  --speed=inf --rounds=1000 --out=blocks2.txt
+```
+
+`--shield-bonus=X` pays the hider `X` times its usual survival reward extra
+(and takes it from the hunter) for every step a block lies across the line
+between them, to reward hiding behind blocks and carrying them as shields.
+`--encourage-holding` rewires a loaded hider so that once it holds a block it
+tends to keep holding it. `--checkpoint-every=N` also saves every N rounds,
+and every batch is logged as a CSV row (`--log=FILE`). To score a saved model
+without training it:
+
+```sh
+dune exec bin/eval.exe -- --ai=models/blocks-shield.txt --rounds=100
+```
 
 The trainer shows each round in a window. `--speed` sets how many game
 seconds pass per real second (default 1); `--speed=0` or `--speed=inf` runs

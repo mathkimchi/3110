@@ -1,28 +1,40 @@
-let resolve_x walls (e : Entity.t) dx : Entity.t = 
-  let new_pos = { e.pos with x = e.pos.x +. dx } in
+(* how far rect [r] can go along x by [dx] before hitting [o]: [dx] itself if
+   [o] is not in the way. [o] is in the way if the area [r] sweeps through
+   overlaps it, so a fast move cannot skip over a thin wall. *)
+let limit_x (r : Rect.t) dx (o : Rect.t) =
+  let swept = Rect.{ r with pos = { r.pos with x = Float.min r.pos.x (r.pos.x +. dx) }; w = r.w +. Float.abs dx } in
+  if dx = 0. || Rect.overlaps r o || not (Rect.overlaps swept o) then dx
+  else if dx > 0. then o.pos.x -. (r.pos.x +. r.w)
+  else o.pos.x +. o.w -. r.pos.x
 
-  let new_e = { e with pos = new_pos } in
-  match List.find_opt (fun w -> Rect.overlaps w (Entity.hitbox new_e)) walls with
-  | None -> new_e
-  | Some wall ->
-      let snapped_x =
-        if dx > 0. then wall.pos.x -. e.size
-        else wall.pos.x +. wall.w in
-      { new_e with pos = {e.pos with x = snapped_x }}
+let limit_y (r : Rect.t) dy (o : Rect.t) =
+  let swept = Rect.{ r with pos = { r.pos with y = Float.min r.pos.y (r.pos.y +. dy) }; h = r.h +. Float.abs dy } in
+  if dy = 0. || Rect.overlaps r o || not (Rect.overlaps swept o) then dy
+  else if dy > 0. then o.pos.y -. (r.pos.y +. r.h)
+  else o.pos.y +. o.h -. r.pos.y
 
- 
-let resolve_y walls (e : Entity.t) dy : Entity.t = 
-  let new_pos = { e.pos with y = e.pos.y +. dy } in
-  let new_e = { e with pos = new_pos } in
-  match List.find_opt (fun w -> Rect.overlaps w (Entity.hitbox new_e)) walls with
-  | None -> new_e
-  | Some wall ->
-      let snapped_y =
-        if dy > 0. then wall.pos.y -. e.size
-        else wall.pos.y +. wall.h in
-      { new_e with pos = {e.pos with y = snapped_y }}
+(* the part of [d] that every part can travel, along one axis *)
+let limit limit_axis parts d =
+  List.fold_left
+    (fun d (r, obstacles) ->
+      List.fold_left
+        (fun d o ->
+          let l = limit_axis r d o in
+          if Float.abs l < Float.abs d then l else d)
+        d obstacles)
+    d parts
 
-let move walls (e : Entity.t) dir dt = 
-  let d = Vec2d.scale (e.speed *. dt) (Vec2d.normalize dir) in
-  let e_resolvedx = resolve_x walls e d.x in
-  resolve_y walls e_resolvedx d.y
+let moved (dx, dy) (r : Rect.t) = Rect.{ r with pos = Vec2d.add r.pos { x = dx; y = dy } }
+
+let shift parts (d : Vec2d.t) =
+  let dx = limit limit_x parts d.x in
+  let parts = List.map (fun (r, obs) -> (moved (dx, 0.) r, obs)) parts in
+  let dy = limit limit_y parts d.y in
+  Vec2d.{ x = dx; y = dy }
+
+let displacement (e : Entity.t) ?(factor = 1.) dir dt =
+  Vec2d.scale (e.speed *. factor *. dt) (Vec2d.normalize dir)
+
+let move walls (e : Entity.t) dir dt =
+  let s = shift [ (Entity.hitbox e, walls) ] (displacement e dir dt) in
+  { e with pos = Vec2d.add e.pos s }
