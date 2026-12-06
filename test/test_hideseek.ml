@@ -859,7 +859,7 @@ let trainer_ppo_tests =
         (Trainer.survival_reward Entity.Hider);
       assert_equal ~cmp:feq ~printer:string_of_float (-.r)
         (Trainer.survival_reward Entity.Hunter) );
-    ( "play_ppo caught hider: return is 1 - gamma^steps survived" >:: fun _ ->
+    ( "play_ppo caught hider: return includes jitter penalty" >:: fun _ ->
       let o, _, ex = ppo_round ~time_limit:60. ~hider:true ~hunter:false () in
       assert_equal ~printer:(fun o -> if o = Game.Hunters_win then "caught" else "not caught")
         Game.Hunters_win o;
@@ -867,13 +867,25 @@ let trainer_ppo_tests =
       let g = Ppo.gamma ~dt:Trainer.dt and l = Ppo.lambda ~dt:Trainer.dt in
       (* the catching step earns nothing, the n - 1 before it 1 - gamma each;
          with lambda < 1 returns mix in the value network, so recompute *)
-      let rewards = Array.init n (fun i -> if i < n - 1 then 1. -. g else 0.) in
+      let rewards =
+        Array.init n (fun i ->
+            let survival = if i < n - 1 then 1. -. g else 0. in
+            let penalty =
+              if i < 2 then 0.
+              else
+                Trainer.jitter_penalty
+                  ~older:ex.hider.(i - 2).act
+                  ~previous:ex.hider.(i - 1).act
+                  ~current:ex.hider.(i).act
+            in
+            survival -. penalty)
+      in
       let _, ret =
         Ppo.gae ~gamma:g ~lambda:l ~rewards
           ~values:(Array.map (fun (s : Ppo.sample) -> s.ret -. s.adv) ex.hider) ()
       in
       assert_floats ret (Array.map (fun (s : Ppo.sample) -> s.ret) ex.hider);
-      assert_equal ~cmp:feq ~printer:string_of_float 0. ex.hider.(n - 1).ret );
+      assert_equal ~cmp:feq ~printer:string_of_float rewards.(n - 1) ex.hider.(n - 1).ret );
     ( "play_ppo time-out: last return bootstraps from the value" >:: fun _ ->
       let o, _, ex = ppo_round ~time_limit:0.5 ~hider:true ~hunter:false () in
       assert_equal Game.Hiders_win o;
@@ -985,6 +997,32 @@ let weights_tests =
           | exception Failure _ -> ()) );
   ]
 
+let jitter_tests =
+  let right = [| 1.; 0. |] in
+  let left = [| -1.; 0. |] in
+  let up = [| 0.; -1. |] in
+  let penalty older previous current =
+    Trainer.jitter_penalty ~older ~previous ~current
+  in
+  let maximum = 0.05 *. (1. -. Ppo.gamma ~dt:Trainer.dt) in
+  [
+    ( "consistent direction" >:: fun _ ->
+      assert_equal ~cmp:feq 0. (penalty right right right) );
+    ( "single turn" >:: fun _ ->
+      assert_equal ~cmp:feq 0. (penalty right right up) );
+    ( "stable after turning" >:: fun _ ->
+      assert_equal ~cmp:feq 0. (penalty right up up) );
+    ( "repeated turns" >:: fun _ ->
+      let p = penalty right up left in
+      assert_bool "positive penalty" (p > 0.);
+      assert_bool "below maximum" (p < maximum) );
+    ( "repeated reversals" >:: fun _ ->
+      assert_equal ~cmp:feq maximum (penalty right left right) );
+    ( "same direction different magnitudes" >:: fun _ ->
+      assert_equal ~cmp:feq 0.
+        (penalty right [| 2.; 0. |] [| 3.; 0. |]) );
+  ]
+
 let speed_tests =
   let check name f x want =
     name >:: fun _ -> assert_equal ~printer:string_of_float want (f x)
@@ -1013,6 +1051,7 @@ let suite =
     "user_input_strategy" >::: user_input_strategy_tests;
     "mlp" >::: mlp_tests; "ppo" >::: ppo_tests;
     "trainer_ppo" >::: trainer_ppo_tests;
-    "weights" >::: weights_tests; "speed" >::: speed_tests ]
+    "weights" >::: weights_tests; "speed" >::: speed_tests;
+    "jitter" >::: jitter_tests ]
 
 let () = run_test_tt_main suite

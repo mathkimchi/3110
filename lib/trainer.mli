@@ -85,3 +85,12 @@ val faster : float -> float
 val slower : float -> float
 (** [slower s] is the fastest of [speeds] below [s], or [s] if there is
     none. *)
+
+val jitter_penalty :
+  older:float array ->
+  previous:float array ->
+  current:float array ->
+  float
+(** [jitter_penalty ~older ~previous ~current] is a nonnegative
+    penalty for repeated changes in movement direction.
+    Requires: each action contains two coordinates. *)

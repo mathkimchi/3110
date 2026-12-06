@@ -35,11 +35,26 @@ let hunter_rate t = rate t.hunter_wins t
    or after it, so a hider caught after surviving n steps has return
    (1 - gamma)(1 + gamma + ... + gamma^(n-1)) = 1 - gamma^n
    = 1 - 0.5^(seconds / Ppo.halflife): 0 if caught at once, 0.5 after one
-   halflife, toward 1 if never caught. The value network predicts that, so
-   returns stay in [0, 1]. *)
+   halflife, toward 1 if never caught. This describes the survival reward
+   before the jitter penalty. The jitter penalty can reduce the resulting
+   returns. *)
 let survival_reward (role : Entity.role) =
   let r = 1. -. Ppo.gamma ~dt in
   match role with Hider -> r | Hunter -> -.r
+
+(** The maximum jitter penalty relative to the survival reward. *)
+let jitter_coef = 0.05
+
+(** [jitter_penalty ~older ~previous ~current] is the penalty for
+    two consecutive changes in movement direction. Each action must
+    contain two coordinates. *)
+let jitter_penalty ~older ~previous ~current =
+  let direction a = Vec2d.normalize Vec2d.{ x = a.(0); y = a.(1) } in
+  let change a b = Vec2d.dist (direction a) (direction b) ** 2. in
+  let first = change older previous in
+  let second = change previous current in
+  let severity = Float.min 1. (Float.min first second /. 4.) in
+  jitter_coef *. (1. -. Ppo.gamma ~dt) *. severity
 
 type experience = { hider : Ppo.sample array; hunter : Ppo.sample array }
 
@@ -100,11 +115,24 @@ let play_ppo ?(on_step = fun _ _ -> ()) rng ~time_limit ~hider ~hunter w =
   let rec go g =
     let before = (hider_log.count, hunter_log.count) in
     let g, o = Game.step g dt in
-    (* only a step the side decided in, that the hider lived through *)
+    (* Credit survival rewards and penalize repeated direction changes
+       only when the side made a new decision. *)
     let credit log role count_before =
       match log.steps with
-      | s :: _ when log.count > count_before && o = Game.Ongoing ->
-          s.reward <- s.reward +. survival_reward role
+      | s :: _ when log.count > count_before ->
+          let survival =
+            if o = Game.Ongoing then survival_reward role else 0.
+          in
+          let penalty =
+            match log.steps with
+            | current :: previous :: older :: _ ->
+               jitter_penalty
+                 ~older:older.act
+                 ~previous:previous.act
+                 ~current:current.act
+            | _ -> 0.
+          in
+          s.reward <- s.reward +. survival -. penalty
       | _ -> ()
     in
     credit hider_log Entity.Hider (fst before);
