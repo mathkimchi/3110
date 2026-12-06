@@ -34,6 +34,8 @@ dune exec bin/main.exe -- --ai=models/2026-11-27-2000-rounds-seed-42.txt --play=
 `models/2026-11-27-2000-rounds-seed-42.txt` is a trained hider and hunter
 saved from a 2000-round run with `--seed=42`.
 
+In the game, press R to restart the round and Q to quit.
+
 To run the trainer, run:
 
 ```sh
