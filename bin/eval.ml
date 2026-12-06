@@ -66,7 +66,7 @@ let speclist =
 
 let usage =
   "eval [--ai=FILE] [--rounds=N] [--seed=N] [--time=SECONDS] [--map=blocks|classic] \
-   [--rules=classic|rebalanced|current|boxes] [--chase] [--noise=X] [--noise-halflife=S] \
+   [--rules=classic|rebalanced|current|boxes|fair] [--chase] [--noise=X] [--noise-halflife=S] \
    [--repeat=N] [--hunter-speed=X]"
 
 (* within this distance of the hider (center to center) the hunter is

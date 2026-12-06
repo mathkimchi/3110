@@ -232,6 +232,11 @@ and `eval.exe`) picks which to play by:
 | `classic` (to Dec 6) | 90 | 120 | 0.6x | full speed |
 | `rebalanced` (Dec 6) | 126 | 120 | 0.85x | full speed |
 | `current` (default) | 126 | 120 | 0.85x | proportionally slower |
+| `boxes` (Dec 6) | 126 | 120 | 1x | proportionally slower |
+| `fair` (Dec 6) | 122 | 120 | 1x | proportionally slower |
+
+The showcase plays the newest stages under `fair`; the earlier ones keep
+the rules they were trained under.
 
 ## How the game evolved
 

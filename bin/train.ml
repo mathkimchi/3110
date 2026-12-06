@@ -121,8 +121,9 @@ let speclist =
           fun n -> rules := Option.get (Rules.of_name n) ),
       " the rules to play by (see Rules): classic (hunter slower, every move \
        full speed), rebalanced (hunter faster), current (the default: \
-       rebalanced, and short moves are slower) or boxes (current, and \
-       carrying a block does not slow the hider)" );
+       rebalanced, and short moves are slower), boxes (current, and \
+       carrying a block does not slow the hider) or fair (boxes, and the \
+       hunter only just faster: 122)" );
     ( "--near-block",
       Arg.Float
         (fun x ->

@@ -30,8 +30,13 @@ val boxes : t
 (** ["boxes"] (2026-12-06): [current] with carrying at full speed ([1.]),
     so a hider loses nothing by holding a block as a shield. *)
 
+val fair : t
+(** ["fair"] (2026-12-06): [boxes] with the hunter at 122, only just
+    faster than the hider (120), so a good hider can survive a short
+    round. *)
+
 val all : t list
-(** [[classic; rebalanced; current; boxes]], oldest first. *)
+(** [[classic; rebalanced; current; boxes; fair]], oldest first. *)
 
 val of_name : string -> t option
 (** [of_name n] is the rules in [all] named [n], if any. *)

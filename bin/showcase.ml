@@ -113,7 +113,7 @@ let stages =
          gets stuck: the hider survived 0 of 100 rounds.";
         "Shown with exploration noise, as in training.";
       ];
-    stage "Smoother moves" "Dec 6" Rules.current "models/blocks-smooth.txt"
+    stage "Smoother moves" "Dec 6" Rules.fair "models/blocks-smooth.txt"
       [
         "Each side now decides 4 times a second instead of 20 and keeps going \
          in between, and while training its random tries drift instead of \
@@ -121,6 +121,17 @@ let stages =
         "After 4000 more rounds neither side jiggles, and the hunter no \
          longer hovers next to the hider: it slows down near it on 0.1% of \
          steps, down from 76%.";
+        "Shown with the hunter only just faster than the hider (122 vs 120) \
+         and carrying at full speed: the hider survives 36% of 30 s rounds.";
+      ];
+    stage "Hider trains against a frozen hunter" "Dec 6" Rules.fair
+      "models/history/hider-detour3.txt"
+      [
+        "The hunter stopped learning so the hider had a fixed opponent; \
+         carrying no longer slowed it, rounds often started beside a block, \
+         and it was paid for detours its blocks forced on the hunter.";
+        "After 3000 rounds it survives 49% of 30 s rounds, but by running: \
+         it learned to let go of blocks, not to use them.";
       ];
   ]
 

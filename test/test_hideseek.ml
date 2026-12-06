@@ -2238,6 +2238,9 @@ let smooth_tests =
     ( "Rules.boxes: current without the carry slowdown" >:: fun _ ->
       assert_equal { Rules.current with name = "boxes"; carry_factor = 1. } Rules.boxes;
       assert_equal (Some Rules.boxes) (Rules.of_name "boxes") );
+    ( "Rules.fair: boxes with the hunter at 122" >:: fun _ ->
+      assert_equal { Rules.boxes with name = "fair"; hunter_speed = 122. } Rules.fair;
+      assert_equal (Some Rules.fair) (Rules.of_name "fair") );
     ( "Spawn.near_block: the hider starts in grab reach of a block, far from the hunter" >:: fun _ ->
       List.iter
         (fun seed ->
