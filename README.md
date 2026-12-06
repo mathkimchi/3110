@@ -14,40 +14,46 @@ To play the game, run:
 
 ```sh
 dune exec bin/main.exe
-# with options: (default 20 sec)
-dune exec bin/main.exe -- --time=30
 ```
 
-You play the hider with W/A/S/D or the arrow keys, against a greedy hunter.
+The window opens on a menu, drawn over a faded preview of the chosen map.
+Click a button in each row, then **Start** (or press Enter):
 
-The default map has four sand-colored **blocks**, one in each quadrant. As
+- **You play**: Hider or Hunter. You move with W/A/S/D or the arrow keys.
+- **Opponent**: the greedy AI, or one of the models in `models/` saved by
+  `train.exe --out` (marked "(classic)" if it is from before blocks). The
+  model plays the other side with its trained network, or greedily if the
+  file has none for that side. A file that cannot be loaded shows its error
+  in the menu. Playing does not need PyTorch.
+- **Map**: Auto, Blocks or Classic. Auto picks the classic map for a model
+  from before blocks, otherwise the block map.
+- **Time**: how long the hider must survive: 20, 60 or 100 seconds.
+
+In the game, the STATS panel shows the opponent. Press R to restart the
+round, P to pause or resume, M to go back to the menu, and Q to quit.
+
+The block map has four sand-colored **blocks**, one in each quadrant. As
 the hider, hold **Space** next to a block (within 4 units) to grab it: it
 moves with you as a shield while you keep Space held, and you move at 0.85x
 speed. Let go of Space to drop it. Blocks stop hunters, but only touching
-the hider's own body catches it. `--map=classic` plays the original map
+the hider's own body catches it. The classic map is the original map
 without blocks.
-
-To play against an AI trained by `train.exe` instead, give `--ai` a file saved
-with `--out`. `--play` picks your side (default hider); the AI plays the other
-side with its trained network, or greedily if the file has none for that side.
-Playing does not need PyTorch.
-
-```sh
-# you hide from the trained hunter
-dune exec bin/main.exe -- --ai=models/2026-11-27-2000-rounds-seed-42.txt
-# you hunt the trained hider
-dune exec bin/main.exe -- --ai=models/2026-11-27-2000-rounds-seed-42.txt --play=hunter
-```
 
 `models/2026-11-27-2000-rounds-seed-42.txt` is a trained hider and hunter
 saved from a 2000-round run with `--seed=42`, from before blocks. Models
-from before blocks (V1, 4 inputs) cannot see blocks or grab, so `main.exe`
-plays them on the classic map unless `--map=blocks` says otherwise. Models
-trained on the block map (V2, 7 inputs) play the block map.
+from before blocks (V1, 4 inputs) cannot see blocks or grab, which is why
+Auto plays them on the classic map. Models trained on the block map (V2,
+7 inputs) play the block map.
 
 The game version from before blocks is tagged `v1-classic`.
 
-In the game, press R to restart the round and Q to quit.
+The flags `--time=SECONDS`, `--ai=FILE` (any model file, also outside
+`models/`), `--play=hider|hunter` and `--map=blocks|classic` are optional;
+they only set what the menu starts with:
+
+```sh
+dune exec bin/main.exe -- --ai=models/2026-11-27-2000-rounds-seed-42.txt --play=hunter
+```
 
 To run the trainer, run:
 
