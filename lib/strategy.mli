@@ -3,8 +3,9 @@
     swapped in without changing [Game]. *)
 
 type action = { dir : Vec2d.t; grab : bool }
-(** What an entity wants to do this step: move in direction [dir] (any
-    length; [Physics] normalizes it) and, if [grab], hold on to a block (see
+(** What an entity wants to do this step: move in direction [dir], at full
+    speed if [dir] has length 1 or more and proportionally slower if it is
+    shorter (see [Physics.displacement]), and, if [grab], hold on to a block (see
     [Game.step]). Only hiders can grab; [Game] ignores [grab] for hunters. *)
 
 val move : Vec2d.t -> action

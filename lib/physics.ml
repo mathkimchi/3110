@@ -32,8 +32,11 @@ let shift parts (d : Vec2d.t) =
   let dy = limit limit_y parts d.y in
   Vec2d.{ x = dx; y = dy }
 
-let displacement (e : Entity.t) ?(factor = 1.) dir dt =
-  Vec2d.scale (e.speed *. factor *. dt) (Vec2d.normalize dir)
+(* a [dir] shorter than 1 moves that fraction of full speed, so a policy
+   can slow down or stand still; longer ones move at full speed *)
+let displacement (e : Entity.t) ?(throttle = true) ?(factor = 1.) dir dt =
+  let throttle = if throttle then Float.min 1. (Vec2d.len dir) else 1. in
+  Vec2d.scale (e.speed *. factor *. dt *. throttle) (Vec2d.normalize dir)
 
 let move walls (e : Entity.t) dir dt =
   let s = shift [ (Entity.hitbox e, walls) ] (displacement e dir dt) in
