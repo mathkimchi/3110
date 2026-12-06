@@ -10,6 +10,7 @@ let rounds = ref 100
 let seed = ref 1
 let time_limit = ref 100.
 let map = ref None
+let rules = ref Rules.current
 
 let speclist =
   [
@@ -20,9 +21,14 @@ let speclist =
     ( "--map",
       Arg.Symbol ([ "blocks"; "classic" ], fun s -> map := Some (s = "classic")),
       "  map to play (default: classic for a model from before blocks, otherwise blocks)" );
+    ( "--rules",
+      Arg.Symbol
+        ( List.map (fun (r : Rules.t) -> r.name) Rules.all,
+          fun n -> rules := Option.get (Rules.of_name n) ),
+      "  rules to play by (default current; see Rules)" );
   ]
 
-let usage = "eval [--ai=FILE] [--rounds=N] [--seed=N] [--time=SECONDS] [--map=blocks|classic]"
+let usage = "eval [--ai=FILE] [--rounds=N] [--seed=N] [--time=SECONDS] [--map=blocks|classic] [--rules=classic|rebalanced|current]"
 
 let () =
   Arg.parse speclist (fun a -> raise (Arg.Bad ("unexpected argument " ^ a))) usage;
@@ -56,11 +62,34 @@ let () =
   in
   let hider = player (fun (w : Weights.t) -> w.hider) "hider"
   and hunter = player (fun (w : Weights.t) -> w.hunter) "hunter" in
-  let world = if classic then World.classic else World.default in
-  Printf.printf "map: %s, %d rounds of %g s, seed %d\n%!" (if classic then "classic" else "blocks")
-    !rounds !time_limit !seed;
+  let world = Rules.apply !rules (if classic then World.classic else World.default) in
+  Printf.printf "map: %s, rules: %s, %d rounds of %g s, seed %d\n%!" (if classic then "classic" else "blocks")
+    !rules.name !rounds !time_limit !seed;
   let rng = Random.State.make [| !seed |] in
   let watch = Trainer.watch () in
+  (* the hunter's jiggle: steps where it moved, and how many of those went
+     against its previous move (a reversal) *)
+  let moves = ref 0 and reversals = ref 0 and steps = ref 0 and dist = ref 0. and last = ref None and pos = ref None in
+  let hunter_pos g =
+    match World.hunters (Game.world g) with (e : Entity.t) :: _ -> Some e.pos | [] -> None
+  in
+  let track g o =
+    Trainer.count_step watch g o;
+    match (!pos, hunter_pos g) with
+    | Some (p : Vec2d.t), Some q ->
+        let d = Vec2d.sub q p in
+        pos := Some q;
+        incr steps;
+        dist := !dist +. Vec2d.len d;
+        if Vec2d.len d > 1e-9 then begin
+          incr moves;
+          (match !last with
+          | Some (l : Vec2d.t) when (l.x *. d.x) +. (l.y *. d.y) < 0. -> incr reversals
+          | _ -> ());
+          last := Some d
+        end
+    | _, q -> pos := q
+  in
   let rec go i tally total =
     if i > !rounds then (tally, total)
     else
@@ -71,9 +100,10 @@ let () =
           (World.entities w)
       in
       Trainer.start_round watch;
-      let o, secs =
-        Trainer.play ~on_step:(Trainer.count_step watch) (Game.init ~time_limit:!time_limit w strategies)
-      in
+      let g = Game.init ~rules:!rules ~time_limit:!time_limit w strategies in
+      pos := hunter_pos g;
+      last := None;
+      let o, secs = Trainer.play ~on_step:track g in
       go (i + 1) (Trainer.record tally o) (total +. secs)
   in
   let tally, total = go 1 Trainer.empty 0. in
@@ -84,4 +114,11 @@ let () =
     (total /. float (Trainer.rounds tally))
     (100. *. Trainer.carry_rate watch)
     (Trainer.grabs_per_round watch)
-    (100. *. Trainer.shield_rate watch)
+    (100. *. Trainer.shield_rate watch);
+  let full =
+    match World.hunters world with (e : Entity.t) :: _ -> e.speed *. Trainer.dt | [] -> 1.
+  in
+  Printf.printf
+    "hunter: average speed %.0f%% of full, reversed direction on %.1f%% of its moves\n"
+    (if !steps = 0 then 0. else 100. *. !dist /. float !steps /. full)
+    (if !moves = 0 then 0. else 100. *. float !reversals /. float !moves)

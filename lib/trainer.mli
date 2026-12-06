@@ -56,6 +56,8 @@ type experience = { hider : Ppo.sample array; hunter : Ppo.sample array }
 val play_ppo :
   ?on_step:(Game.t -> Game.outcome -> unit) ->
   ?shield:float ->
+  ?jitter:float ->
+  ?rules:Rules.t ->
   Random.State.t ->
   time_limit:float ->
   hider:Ppo.agent option ->
@@ -63,14 +65,18 @@ val play_ppo :
   World.t ->
   Game.outcome * float * experience
 (** [play_ppo rng ~time_limit ~hider ~hunter w] plays one round on [w] like
-    [play]. The hider is driven by agent [hider] (sampling its moves with
+    [play], with [Game.init ~rules] (default [Rules.current]; speeds are
+    [w]'s own). The hider is driven by agent [hider] (sampling its moves with
     [rng]) or, if [None], by [Greedy_strategy]; likewise the hunter. Each
     step a PPO side moves in earns it [survival_reward] if the hider is
     still alive after it, times [1. +. shield] if the world after it is
     [shielded] ([shield] defaults to [0.]: no bonus; the hunter loses what
-    the hider gains, so the game stays zero-sum). A catch ends a side's returns at [0.]; running
-    out of time bootstraps them from that side's value of the final world
-    (see [Ppo.gae]). Is [(outcome, seconds, experience)].
+    the hider gains from survival and shielding). If [jitter] (default
+    [0.]: off) is positive, each PPO side also loses
+    [jitter_penalty ~coef:jitter] of its last three moves on every step it
+    decides in, the catching step included. A catch ends the round with zero
+    bootstrap value; running out of time bootstraps them from that side's value of the
+    final world (see [Ppo.gae]). Is [(outcome, seconds, experience)].
     After every step, [on_step g o] (default: does nothing) is called with
     the game and outcome after that step, e.g. to draw it.
     Raises [Invalid_argument] if [w] does not have exactly one hider and one
@@ -96,6 +102,25 @@ val faster : float -> float
 val slower : float -> float
 (** [slower s] is the fastest of [speeds] below [s], or [s] if there is
     none. *)
+
+val jitter_coef : float
+(** [0.05], the suggested [play_ppo ~jitter] and the default [coef] of
+    [jitter_penalty]. *)
+
+val jitter_penalty :
+  ?coef:float ->
+  older:float array ->
+  previous:float array ->
+  current:float array ->
+  unit ->
+  float
+(** [jitter_penalty ~coef ~older ~previous ~current ()] is the penalty for
+    changing direction on both of the last two moves: [coef] (default
+    [jitter_coef]) times the survival reward per step, times how sharp the
+    smaller of the two turns is, from [0.] (no turn) to [1.] (a reversal).
+    Only the direction of each move counts, not its length.
+    Requires: each action has at least two entries; only the first two (the
+    move) are used. *)
 
 (** {2 Watching rounds} *)
 

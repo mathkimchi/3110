@@ -15,3 +15,9 @@
  (name eval)
  (modules eval)
  (libraries hideseek))
+
+(executable
+ (public_name showcase)
+ (name showcase)
+ (modules showcase)
+ (libraries hideseek raylib unix))

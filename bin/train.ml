@@ -24,6 +24,8 @@ let log = ref None
 let encourage = ref false
 let checkpoint = ref None
 let shield = ref 0.
+let jitter = ref 0.
+let rules = ref Rules.current
 
 let positive name set x =
   if x <= 0 then raise (Arg.Bad (name ^ " must be greater than 0"));
@@ -89,6 +91,21 @@ let speclist =
       Arg.Symbol ([ "blocks"; "classic" ], fun s -> classic := s = "classic"),
       " the map to train on: blocks (the default) or classic, the original one \
        without blocks" );
+    ( "--jitter",
+      Arg.Float
+        (fun x ->
+          if Float.is_nan x || x < 0. then raise (Arg.Bad "--jitter must be 0 or more");
+          jitter := x),
+      " penalize each side for changing direction twice in a row, by up to \
+       this fraction of the survival reward per step, e.g. --jitter=0.05 \
+       (default 0: off)" );
+    ( "--rules",
+      Arg.Symbol
+        ( List.map (fun (r : Rules.t) -> r.name) Rules.all,
+          fun n -> rules := Option.get (Rules.of_name n) ),
+      " the rules to play by (see Rules): classic (hunter slower, every move \
+       full speed), rebalanced (hunter faster) or current (the default: \
+       rebalanced, and short moves are slower)" );
     ( "--upgrade",
       Arg.Set upgrade,
       " turn the V1 (pre-blocks) networks loaded into V2 networks whose best \
@@ -110,14 +127,16 @@ let speclist =
     ( "--checkpoint-every",
       Arg.Int (positive "--checkpoint-every" (fun n -> checkpoint := Some n)),
       " also save the networks every N rounds, next to --out as \
-       FILE.roundN.txt, e.g. to keep the best one when the sides keep \
-       trading the lead" );
+       FILE.roundN.txt (and before the first round as FILE.round0.txt), e.g. \
+       to keep the best one when the sides keep trading the lead" );
     ( "--shield-bonus",
       Arg.Float
         (fun x ->
           if Float.is_nan x || x < 0. then raise (Arg.Bad "--shield-bonus must be 0 or more");
           shield := x),
-      " pay the hider this much extra survival reward (and take it from the        hunter) for each step a block lies between them, e.g. --shield-bonus=0.5        for 1.5x reward while shielded (default 0: none)" );
+      " pay the hider this much extra survival reward (and take it from the \
+       hunter) for each step a block lies between them, e.g. --shield-bonus=0.5 \
+       for 1.5x reward while shielded (default 0: none)" );
   ]
 
 let usage =
@@ -125,7 +144,7 @@ let usage =
    [--hunter=ppo|greedy] [--speed=X] [--batch=N] [--out=FILE] [--in=FILE] \
    [--hider-in=FILE] [--hunter-in=FILE] [--python=CMD] [--map=blocks|classic] \
    [--upgrade] [--reset-noise] [--log=FILE] [--encourage-holding] \
-   [--checkpoint-every=N] [--shield-bonus=X]"
+   [--checkpoint-every=N] [--shield-bonus=X] [--jitter=X] [--rules=classic|rebalanced|current]"
 
 (* [checkpoint_name out n] is where the checkpoint after round [n] of a run
    saving to [out] goes: [out] without its extension, then .roundN.txt *)
@@ -387,14 +406,14 @@ let () =
   (* the options as given on the command line, so the run can be repeated *)
   Printf.printf
     "train --rounds=%d --time=%g --seed=%d --hider=%s --hunter=%s --speed=%g \
-     --batch=%d%s%s%s%s --map=%s%s --shield-bonus=%g  (dt %g s)\n\
+     --batch=%d%s%s%s%s --map=%s%s --shield-bonus=%g --jitter=%g --rules=%s  (dt %g s)\n\
      %!"
     !rounds !time_limit seed (side_name !hider_ppo) (side_name !hunter_ppo) !speed !batch
     (file_opt "out" !out) (file_opt "in" !input) (file_opt "hider-in" !hider_in)
     (file_opt "hunter-in" !hunter_in)
     (if !classic then "classic" else "blocks")
     (if !upgrade then " --upgrade" else "")
-    !shield Trainer.dt;
+    !shield !jitter !rules.name Trainer.dt;
   List.iter
     (fun (f, (w : Weights.t)) -> Printf.printf "loaded %s (saved by a run with --seed=%d)\n" f w.seed)
     loaded;
@@ -464,6 +483,14 @@ let () =
     | None -> List.init 6 (fun _ -> "")
   in
   let run_start = Unix.gettimeofday () in
+  (* round 0: the networks before any training, to compare checkpoints with *)
+  (match (!checkpoint, !out) with
+  | Some _, Some f ->
+      let file = checkpoint_name f 0 in
+      Weights.save file
+        { seed; hider = Option.map Ppo.agent hider; hunter = Option.map Ppo.agent hunter };
+      Printf.printf "checkpoint: %s\n%!" file
+  | _ -> ());
   let batch_watch = ref (Trainer.watch ()) in
   (* [hider_xp] and [hunter_xp] are the experience since the last update,
      [survived] the lengths of the rounds since then and [batch_tally] who
@@ -472,7 +499,9 @@ let () =
       wall_total =
     if i > !rounds then (hider, hunter, tally, game_total, wall_total)
     else
-      let w = Spawn.randomize rng (if !classic then World.classic else World.default) in
+      let w =
+        Spawn.randomize rng (Rules.apply !rules (if !classic then World.classic else World.default))
+      in
       let t0 = Unix.gettimeofday () in
       Trainer.start_round !batch_watch;
       let show = show sprites t0 !time_limit in
@@ -481,7 +510,7 @@ let () =
           ~on_step:(fun g o ->
             Trainer.count_step !batch_watch g o;
             show g o)
-          ~shield:!shield rng ~time_limit:!time_limit
+          ~shield:!shield ~jitter:!jitter ~rules:!rules rng ~time_limit:!time_limit
           ~hider:(Option.map Ppo.agent hider) ~hunter:(Option.map Ppo.agent hunter) w
       in
       let wall = Unix.gettimeofday () -. t0 in

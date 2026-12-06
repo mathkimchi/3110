@@ -2,7 +2,7 @@
 
 type outcome = Hunters_win | Hiders_win | Ongoing
 
-let carry_factor = 0.85
+let carry_factor = Rules.current.carry_factor
 let reach = 4.
 
 (* true if [e] overlaps any living hunter; only bodies count, never a
@@ -20,13 +20,14 @@ type t = {
   strategies : (module Strategy.S) list;
   time_limit : float;
   elapsed : float;  (** game seconds passed so far: the sum of every [dt] *)
+  rules : Rules.t;  (** only its carry factor and throttle are used here *)
 }
 
-let init ~time_limit world strategies =
+let init ?(rules = Rules.current) ~time_limit world strategies =
   if time_limit <= 0. then invalid_arg "Game.init: time_limit must be positive";
   if List.length strategies <> List.length (World.entities world) then
     invalid_arg "Game.init: need exactly one strategy per entity";
-  { world; strategies; time_limit; elapsed = 0. }
+  { world; strategies; time_limit; elapsed = 0.; rules }
 
 let world g = g.world
 let time_left g = Float.max 0. (g.time_limit -. g.elapsed)
@@ -87,7 +88,7 @@ let keep_carrying w blocks =
 (* moves entity number [k] of [w] as [a] says, against the world as it is
    now: its body runs into walls and every block but its own; a block it
    carries also runs into the other living entities *)
-let move_one dt w k (a : Strategy.action option) =
+let move_one (rules : Rules.t) dt w k (a : Strategy.action option) =
   let e = List.nth (World.entities w) k in
   match a with
   | Some a when e.alive ->
@@ -95,8 +96,8 @@ let move_one dt w k (a : Strategy.action option) =
       let blocks = World.blocks w in
       let other_blocks = List.filteri (fun i _ -> Some i <> held) blocks in
       let body_obstacles = World.walls w @ other_blocks in
-      let factor = if held = None then 1. else carry_factor in
-      let d = Physics.displacement e ~factor a.dir dt in
+      let factor = if held = None then 1. else rules.carry_factor in
+      let d = Physics.displacement e ~throttle:rules.throttle ~factor a.dir dt in
       let parts =
         (Entity.hitbox e, body_obstacles)
         ::
@@ -138,7 +139,7 @@ let step g dt =
     let w = apply_grabs w (List.combine (World.entities w) decisions) in
     (* then everyone moves in turn, so nothing can move into something that
        has just moved *)
-    let w = List.fold_left (fun w (k, a) -> move_one dt w k a) w (List.mapi (fun k a -> (k, a)) decisions) in
+    let w = List.fold_left (fun w (k, a) -> move_one g.rules dt w k a) w (List.mapi (fun k a -> (k, a)) decisions) in
     (* check after everyone has moved, so a hunter walking into a hider counts *)
     let hunters = World.hunters w in
     let w =

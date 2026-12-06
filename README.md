@@ -40,7 +40,11 @@ the hider's own body catches it. The classic map is the original map
 without blocks.
 
 `models/2026-11-27-2000-rounds-seed-42.txt` is a trained hider and hunter
-saved from a 2000-round run with `--seed=42`, from before blocks. Models
+saved from a 2000-round run with `--seed=42`, from before blocks.
+`models/blocks-rebalance-ppo-vs-ppo.txt` and `models/blocks-throttle.txt`
+are trained on the block map (see "How the game evolved" below). The menu
+lists only the files directly in `models/`; the models and checkpoints the
+showcase plays are in `models/history/`. Models
 from before blocks (V1, 4 inputs) cannot see blocks or grab, which is why
 Auto plays them on the classic map. Models trained on the block map (V2,
 7 inputs) play the block map.
@@ -117,13 +121,48 @@ dune exec bin/train.exe -- --hider-in=blocks.txt \
 `--shield-bonus=X` pays the hider `X` times its usual survival reward extra
 (and takes it from the hunter) for every step a block lies across the line
 between them, to reward hiding behind blocks and carrying them as shields.
+`--jitter=X` (off by default) takes up to `X` times the survival reward
+from a side for each step where it changed direction twice in a row, the
+most for a back-and-forth reversal; `0.05` is a suggested value.
 `--encourage-holding` rewires a loaded hider so that once it holds a block it
 tends to keep holding it. `--checkpoint-every=N` also saves every N rounds,
 and every batch is logged as a CSV row (`--log=FILE`). To score a saved model
 without training it:
 
 ```sh
-dune exec bin/eval.exe -- --ai=models/blocks-shield.txt --rounds=100
+dune exec bin/eval.exe -- --ai=models/blocks-throttle.txt --rounds=100
+```
+
+The rules changed as the project went on, and `--rules` (for `train.exe`
+and `eval.exe`) picks which to play by:
+
+| `--rules` | hunter speed | hider speed | carrying | short moves |
+|---|---|---|---|---|
+| `classic` (to Dec 6) | 90 | 120 | 0.6x | full speed |
+| `rebalanced` (Dec 6) | 126 | 120 | 0.85x | full speed |
+| `current` (default) | 126 | 120 | 0.85x | proportionally slower |
+
+## How the game evolved
+
+`showcase.exe` plays our models in the order we made them, each on its map
+and under the rules it trained with, with a caption saying what changed:
+first the classic map learned from scratch (checkpoints after 0, 250, 500,
+1000 and 2000 rounds), then each stage of the block map.
+
+```sh
+dune exec bin/showcase.exe
+```
+
+Each stage plays 3 rounds and then moves on to the next; A turns that off
+to stay on one stage. Click a numbered button along the bottom to jump to a
+stage (hover over one to see its title), or use Right/N and Left/P. R
+starts a new round. Like the trainer, the buttons in the top bar (or `>`
+and `<`, or 1-4) set the speed: 1x, 5x, 20x or max. Q quits. Stages whose
+model file is missing are skipped. The classic checkpoints come from:
+
+```sh
+dune exec bin/train.exe -- --map=classic --rules=classic --rounds=2000 \
+  --seed=42 --speed=inf --checkpoint-every=250 --out=models/history/classic.txt
 ```
 
 The trainer shows each round in a window. `--speed` sets how many game

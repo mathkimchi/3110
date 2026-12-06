@@ -11,17 +11,22 @@ type t
     how much game time has passed. *)
 
 val carry_factor : float
-(** [0.85]: a hider carrying a block moves at this times its speed. *)
+(** [0.85], [Rules.current]'s: a hider carrying a block moves at this times
+    its speed unless the game has other [rules]. *)
 
 val reach : float
 (** [4.]: how far a block's edge may be from a hider's hitbox for the hider
     to grab it. *)
 
-val init : time_limit:float -> World.t -> (module Strategy.S) list -> t
-(** [init ~time_limit w strats] is a game on [w] that the hiders win if any of
+val init :
+  ?rules:Rules.t -> time_limit:float -> World.t -> (module Strategy.S) list -> t
+(** [init ~rules ~time_limit w strats] is a game on [w] that the hiders win if any of
     them survives [time_limit] seconds, where the [i]th strategy in [strats]
     controls the [i]th entity of [World.entities w]. The game never reorders
     or removes entities, so this pairing holds for the whole game.
+    Moves use the carry factor and throttle of [rules] (default
+    [Rules.current]); speeds are the entities' own, so use [Rules.apply] on
+    [w] for [rules]' speeds.
     Raises [Invalid_argument] if [time_limit <= 0.] or if [strats] and the
     entities differ in length. *)
 
