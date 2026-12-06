@@ -44,7 +44,9 @@ saved from a 2000-round run with `--seed=42`, from before blocks.
 `models/blocks-rebalance-ppo-vs-ppo.txt` and `models/blocks-throttle.txt`
 are trained on the block map (see "How the game evolved" below), and
 `models/blocks-waypoint.txt` also sees the walls and the shortest path to its
-opponent, so its hunter goes around walls. The menu
+opponent, so its hunter goes around walls. `models/blocks-smooth.txt` is
+the same trained further to move smoothly and to stop hovering next to the
+hider (see below); it is the best opponent so far. The menu
 lists only the files directly in `models/`; the models and checkpoints the
 showcase plays are in `models/history/`. Models
 from before blocks (V1, 4 inputs) cannot see blocks or grab, which is why
@@ -56,7 +58,9 @@ The game version from before blocks is tagged `v1-classic`.
 
 The flags `--time=SECONDS`, `--ai=FILE` (any model file, also outside
 `models/`), `--play=hider|hunter` and `--map=blocks|classic` are optional;
-they only set what the menu starts with:
+they only set what the menu starts with. `--noise=X` (default 0.5) sets
+how much of its training noise a model opponent plays with; 0 is its single
+best move every time.
 
 ```sh
 dune exec bin/main.exe -- --ai=models/2026-11-27-2000-rounds-seed-42.txt --play=hunter
@@ -166,6 +170,39 @@ dune exec bin/train.exe -- --in=models/history/blocks-path-shaping.txt --upgrade
   --waypoint --path-shaping=0.5 --speed=inf --rounds=2000 --out=models/blocks-waypoint.txt
 ```
 
+The waypoint hunter navigated, but both sides jiggled (each picked a fresh
+direction 20 times a second, with fresh random noise on top) and the hunter
+hovered next to the hider instead of catching it. Two flags smooth that:
+`--repeat=N` makes each side decide only every N steps of 0.05 s and keep
+moving the same way in between (it is saved with the model, so the game
+plays it at the same rate; old models decide every step), and
+`--noise-halflife=S` lets the exploration noise drift from one decision to
+the next, forgetting half of itself every S game seconds, so exploring
+sweeps instead of shaking. Deciding less often also makes training about
+twice as fast.
+
+```sh
+dune exec bin/train.exe -- --in=models/blocks-waypoint.txt --path-shaping=0.5 \
+  --repeat=4 --noise-halflife=0.5 --batch=20 --rounds=4000 --seed=31 \
+  --speed=inf --out=models/blocks-smooth.txt
+```
+
+| model (100 rounds, best moves) | hunter slow near the hider | hider reverses | hider wins |
+|---|---|---|---|
+| `blocks-waypoint.txt` | 76% of steps | 12.5% of moves | 18% (both mostly stand still) |
+| `blocks-smooth.txt` | 0.1% | 4.6% | 3% |
+
+In `main.exe`, a model opponent plays with half the exploration noise it
+trained with (drifting, as above) rather than its single best move, so it is
+less predictable; `--noise=X` changes the fraction and `--noise=0` plays the
+best move.
+
+For teaching the hider to use blocks, `--detour-bonus=X` pays it extra
+survival reward for the detour its blocks force on the hunter (the
+hunter's path to it around walls and blocks, minus around walls only; see
+`Trainer.forced_detour`), and `--freeze-hunter` keeps the hunter's network
+fixed so the hider trains against a set opponent.
+
 `Pathfind` finds shortest paths around walls and blocks on a grid of the
 places an entity fits, and `Chase_strategy` is a hunter that follows them
 (it always knows where the hider is, so it is a baseline, not a fair
@@ -180,6 +217,12 @@ without training it:
 ```sh
 dune exec bin/eval.exe -- --ai=models/blocks-throttle.txt --rounds=100
 ```
+
+It reports wins, survival, block use (carrying, shielding and the detours
+blocks force on the hunter) and how smoothly each side moves (speed,
+reversals, and how often the hunter dawdles near the hider). `--noise=X`
+plays the networks with `X` times their exploration noise instead of their
+best moves, and `--repeat=N` overrides how often they decide.
 
 The rules changed as the project went on, and `--rules` (for `train.exe`
 and `eval.exe`) picks which to play by:

@@ -113,6 +113,15 @@ let stages =
          gets stuck: the hider survived 0 of 100 rounds.";
         "Shown with exploration noise, as in training.";
       ];
+    stage "Smoother moves" "Dec 6" Rules.current "models/blocks-smooth.txt"
+      [
+        "Each side now decides 4 times a second instead of 20 and keeps going \
+         in between, and while training its random tries drift instead of \
+         being drawn fresh every step.";
+        "After 4000 more rounds neither side jiggles, and the hunter no \
+         longer hovers next to the hider: it slows down near it on 0.1% of \
+         steps, down from 76%.";
+      ];
   ]
 
 (* ---------- drawing ---------- *)
@@ -226,14 +235,12 @@ let draw_stage_buttons stages index =
 
 (* ---------- playing ---------- *)
 
-(* [player rng ~explore ag] plays [ag]'s best moves, or samples them with
-   its exploration noise if [explore] *)
-let player rng ~explore ag : (module Strategy.S) =
-  if explore then
-    (module struct
-      let decide w e = Ppo.to_action (fst (Ppo.act rng ag (Ppo.observation ag w e)))
-    end)
-  else Trainer.best_player ag
+(* [player rng ~explore ~repeat ag] plays [ag]'s best moves, or samples
+   them with its exploration noise if [explore], deciding every [repeat]
+   steps as it trained to *)
+let player rng ~explore ~repeat ag =
+  Trainer.repeat ~every:repeat
+    (if explore then Trainer.noisy_player rng ag else Trainer.best_player ag)
 
 let time_limit = 30.
 
@@ -243,7 +250,7 @@ let new_round rng st (model : Weights.t) =
   let w = Spawn.randomize rng (Rules.apply st.rules map) in
   let side pick : (module Strategy.S) =
     match pick model with
-    | Some ag -> player rng ~explore:st.explore ag
+    | Some ag -> player rng ~explore:st.explore ~repeat:model.repeat ag
     | None -> (module Greedy_strategy)
   in
   let hider = side (fun (m : Weights.t) -> m.hider)

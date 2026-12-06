@@ -97,6 +97,21 @@ let path_potential w =
       -.d /. Ppo.arena
   | _ -> 0.
 
+let detour_scale = 100.
+
+let forced_detour w =
+  let alive = List.filter (fun (e : Entity.t) -> e.alive) in
+  match (alive (World.hiders w), alive (World.hunters w)) with
+  | h :: _, u :: _ -> (
+      let from = Rect.center (Entity.hitbox u) and to_ = Rect.center (Entity.hitbox h) in
+      let around w = Pathfind.distance (Pathfind.for_entity w u) ~from ~to_ in
+      match (around w, around (World.with_blocks w [])) with
+      | Some blocked, Some open_ -> Float.max 0. (blocked -. open_)
+      (* the blocks cut the hunter off completely *)
+      | None, Some _ -> infinity
+      | _, None -> 0.)
+  | _ -> 0.
+
 type experience = { hider : Ppo.sample array; hunter : Ppo.sample array }
 
 (* one decision a PPO side made; [reward] is filled in after the step *)
@@ -108,23 +123,69 @@ type step = {
   mutable reward : float;
 }
 
-(* the decisions of one side, newest first *)
-type log = { mutable steps : step list; mutable count : int }
+(* The decisions of one side, newest first, and [count] of them. [calls]
+   counts the steps the side moved in. The newest decision has lasted
+   [since] steps before the current one (0 on the step it was made) and
+   lasts [hold] more after it; [last] is its move and [noise] its
+   exploration noise. [phi] is the path potential when it was made, and
+   [pending] whether its path shaping is still to be paid. *)
+type log = {
+  mutable steps : step list;
+  mutable count : int;
+  mutable calls : int;
+  mutable since : int;
+  mutable hold : int;
+  mutable last : Strategy.action;
+  mutable noise : float array option;
+  mutable phi : float;
+  mutable pending : bool;
+}
 
-let recorder rng ag log : (module Strategy.S) =
+let new_log () =
+  {
+    steps = [];
+    count = 0;
+    calls = 0;
+    since = 0;
+    hold = 0;
+    last = Strategy.move Vec2d.zero;
+    noise = None;
+    phi = 0.;
+    pending = false;
+  }
+
+(* a strategy that decides with [ag] every [repeat] steps and repeats the
+   move in between, logging each decision in [log]; [phi w] is the path
+   potential of [w] *)
+let recorder rng ag ~repeat ~rho ~phi log : (module Strategy.S) =
   (module struct
     let decide w e =
-      let obs = Ppo.observation ag w e in
-      let act, logp = Ppo.act rng ag obs in
-      log.steps <- { obs; act; logp; value = Ppo.value ag obs; reward = 0. } :: log.steps;
-      log.count <- log.count + 1;
-      Ppo.to_action act
+      log.calls <- log.calls + 1;
+      if log.hold > 0 then begin
+        log.hold <- log.hold - 1;
+        log.since <- log.since + 1;
+        log.last
+      end
+      else begin
+        let obs = Ppo.observation ag w e in
+        let noise = Ppo.next_noise rng ~rho log.noise in
+        let act, logp = Ppo.act_with rng ag ~noise obs in
+        log.steps <- { obs; act; logp; value = Ppo.value ag obs; reward = 0. } :: log.steps;
+        log.count <- log.count + 1;
+        log.noise <- Some noise;
+        log.since <- 0;
+        log.hold <- repeat - 1;
+        log.phi <- phi w;
+        log.pending <- true;
+        log.last <- Ppo.to_action act;
+        log.last
+      end
   end)
 
-let samples ~bootstrap log =
+let samples ~step_dt ~bootstrap log =
   let steps = Array.of_list (List.rev log.steps) in
   let adv, ret =
-    Ppo.gae ~bootstrap ~gamma:(Ppo.gamma ~dt) ~lambda:(Ppo.lambda ~dt)
+    Ppo.gae ~bootstrap ~gamma:(Ppo.gamma ~dt:step_dt) ~lambda:(Ppo.lambda ~dt:step_dt)
       ~rewards:(Array.map (fun s -> s.reward) steps)
       ~values:(Array.map (fun s -> s.value) steps) ()
   in
@@ -133,14 +194,33 @@ let samples ~bootstrap log =
       { Ppo.obs = s.obs; act = s.act; logp = s.logp; adv = adv.(i); ret = ret.(i) })
     steps
 
-let play_ppo ?(on_step = fun _ _ -> ()) ?(shield = 0.) ?(jitter = 0.) ?(path_shaping = 0.) ?rules rng ~time_limit ~hider ~hunter w =
+let play_ppo ?(on_step = fun _ _ -> ()) ?(shield = 0.) ?(detour = 0.) ?(jitter = 0.)
+    ?(path_shaping = 0.) ?(repeat = 1) ?(noise_halflife = 0.) ?rules rng ~time_limit ~hider
+    ~hunter w =
   if List.length (World.hiders w) <> 1 || List.length (World.hunters w) <> 1
   then invalid_arg "Trainer.play_ppo: need exactly one hider and one hunter";
+  if repeat < 1 then invalid_arg "Trainer.play_ppo: repeat must be at least 1";
+  let step_dt = dt *. float repeat in
+  let rho = Ppo.noise_rho ~halflife:noise_halflife ~dt:step_dt () in
+  (* the path potential of the last world asked about, since both sides
+     and the step that follows ask about the same one; [==] because worlds
+     hold floats and functions are not compared *)
+  let memo = ref None in
+  let phi w =
+    if path_shaping <= 0. then 0.
+    else
+      match !memo with
+      | Some (w', p) when w' == w -> p
+      | _ ->
+          let p = path_potential w in
+          memo := Some (w, p);
+          p
+  in
   let side agent =
-    let log = { steps = []; count = 0 } in
+    let log = new_log () in
     let strat =
       match agent with
-      | Some ag -> recorder rng ag log
+      | Some ag -> recorder rng ag ~repeat ~rho ~phi log
       | None -> (module Greedy_strategy : Strategy.S)
     in
     (log, strat)
@@ -154,47 +234,61 @@ let play_ppo ?(on_step = fun _ _ -> ()) ?(shield = 0.) ?(jitter = 0.) ?(path_sha
   let g = Game.init ?rules ~time_limit w strategies in
   let start = Game.time_left g in
   let gamma = Ppo.gamma ~dt in
-  let potential w = if path_shaping > 0. then path_potential w else 0. in
-  (* [phi] is [potential] of the world before the step *)
-  let rec go g phi =
-    let before = (hider_log.count, hunter_log.count) in
+  let rec go g =
+    let before log = (log.calls, log.count) in
+    let hider_before = before hider_log and hunter_before = before hunter_log in
     let g, o = Game.step g dt in
-    (* potential-based shaping (Ng et al. 1999): the hunter earns
-       gamma * phi' - phi for getting closer along the path, the hider the
-       opposite; after a catch phi' is 0, since the round is over *)
-    let phi' = potential (Game.world g) in
-    let shaping = path_shaping *. ((gamma *. phi') -. phi) in
-    (* a step the side decided in earns survival (and shield) reward if the
-       hider lived through it, minus the jitter penalty if [jitter] is on *)
+    let w' = Game.world g in
     let bonus =
-      if o = Game.Ongoing && shield <> 0. && shielded (Game.world g)
-      then 1. +. shield
-      else 1.
+      if o <> Game.Ongoing then 1.
+      else
+        let shielding = if shield <> 0. && shielded w' then shield else 0. in
+        let detouring =
+          if detour <> 0. then detour *. Float.min 1. (forced_detour w' /. detour_scale) else 0.
+        in
+        1. +. shielding +. detouring
     in
-    let credit log role count_before =
+    (* every reward goes to the side's newest decision, discounted by how
+       many steps into it it came, so a decision lasting [repeat] steps
+       earns what those steps would have earned one at a time *)
+    let credit log role (calls_before, count_before) =
       match log.steps with
-      | s :: _ when log.count > count_before ->
-          let survival =
-            if o = Game.Ongoing then bonus *. survival_reward role
-            else 0.
-          in
-          let penalty =
-            match log.steps with
-            | current :: previous :: older :: _ when jitter > 0. ->
-                jitter_penalty ~coef:jitter ~older:older.act ~previous:previous.act
-                  ~current:current.act ()
-            | _ -> 0.
-          in
-          let shaped = match role with Entity.Hunter -> shaping | Entity.Hider -> -.shaping in
-          s.reward <- s.reward +. survival -. penalty +. shaped
-      | _ -> ()
+      | [] -> ()
+      | s :: _ ->
+          let called = log.calls > calls_before in
+          (* a step the side moved in earns survival (and shield) reward if
+             the hider lived through it; a step it decided in loses the
+             jitter penalty if [jitter] is on *)
+          if called then begin
+            let survival = if o = Game.Ongoing then bonus *. survival_reward role else 0. in
+            let penalty =
+              match log.steps with
+              | current :: previous :: older :: _ when jitter > 0. && log.count > count_before ->
+                  jitter_penalty ~coef:jitter ~older:older.act ~previous:previous.act
+                    ~current:current.act ()
+              | _ -> 0.
+            in
+            s.reward <- s.reward +. ((gamma ** float log.since) *. survival) -. penalty
+          end;
+          (* potential-based shaping (Ng et al. 1999), once a decision is
+             over: over its n steps the hunter earns gamma^n * phi' - phi
+             for getting closer along the path, the hider the opposite;
+             after a catch phi' is 0, since the round is over *)
+          if log.pending && ((called && log.hold = 0) || o <> Game.Ongoing) then begin
+            log.pending <- false;
+            let shaping =
+              path_shaping *. (((gamma ** float (log.since + 1)) *. phi w') -. log.phi)
+            in
+            s.reward <-
+              (s.reward +. match role with Entity.Hunter -> shaping | Entity.Hider -> -.shaping)
+          end
     in
-    credit hider_log Entity.Hider (fst before);
-    credit hunter_log Entity.Hunter (snd before);
+    credit hider_log Entity.Hider hider_before;
+    credit hunter_log Entity.Hunter hunter_before;
     on_step g o;
-    if o = Game.Ongoing then go g phi' else (o, start -. Game.time_left g, g)
+    if o = Game.Ongoing then go g else (o, start -. Game.time_left g, g)
   in
-  let o, secs, final = go g (potential (Game.world g)) in
+  let o, secs, final = go g in
   (* a catch really ends the round (value 0 after it); running out of time
      only cuts it off, so the value of where the side stopped stands in for
      the rewards it would have kept getting *)
@@ -207,8 +301,8 @@ let play_ppo ?(on_step = fun _ _ -> ()) ?(shield = 0.) ?(jitter = 0.) ?(path_sha
   ( o,
     secs,
     {
-      hider = samples ~bootstrap:(bootstrap hider World.hiders) hider_log;
-      hunter = samples ~bootstrap:(bootstrap hunter World.hunters) hunter_log;
+      hider = samples ~step_dt ~bootstrap:(bootstrap hider World.hiders) hider_log;
+      hunter = samples ~step_dt ~bootstrap:(bootstrap hunter World.hunters) hunter_log;
     } )
 
 let check_files ~hider_ppo ~hunter_ppo ~out ~input =
@@ -232,14 +326,32 @@ type watch = {
   mutable grabs : int;
   mutable shielded : int;
   mutable was_carrying : bool;
+  detours : bool;  (** whether to measure forced detours *)
+  mutable detoured : int;  (** steps with a finite forced detour above [min_detour] *)
+  mutable cut_off : int;  (** steps where the blocks cut the hunter off *)
+  mutable detour_sum : float;  (** the total of those finite detours *)
 }
 
-let watch () =
-  { rounds = 0; steps = 0; carrying = 0; grabs = 0; shielded = 0; was_carrying = false }
+let watch ?(detours = false) () =
+  {
+    rounds = 0;
+    steps = 0;
+    carrying = 0;
+    grabs = 0;
+    shielded = 0;
+    was_carrying = false;
+    detours;
+    detoured = 0;
+    cut_off = 0;
+    detour_sum = 0.;
+  }
 
 let start_round w =
   w.rounds <- w.rounds + 1;
   w.was_carrying <- false
+
+(* half a grid cell: shorter detours are rounding in [Pathfind] *)
+let min_detour = Pathfind.default_cell /. 2.
 
 let count_step w g _ =
   let c = World.carrying (Game.world g) <> [] in
@@ -247,13 +359,53 @@ let count_step w g _ =
   if c then w.carrying <- w.carrying + 1;
   if c && not w.was_carrying then w.grabs <- w.grabs + 1;
   if shielded (Game.world g) then w.shielded <- w.shielded + 1;
-  w.was_carrying <- c
+  w.was_carrying <- c;
+  if w.detours then
+    let d = forced_detour (Game.world g) in
+    if d = infinity then w.cut_off <- w.cut_off + 1
+    else if d > min_detour then begin
+      w.detoured <- w.detoured + 1;
+      w.detour_sum <- w.detour_sum +. d
+    end
 
-let carry_rate w = if w.steps = 0 then 0. else float w.carrying /. float w.steps
-let shield_rate w = if w.steps = 0 then 0. else float w.shielded /. float w.steps
+let share n w = if w.steps = 0 then 0. else float n /. float w.steps
+let carry_rate w = share w.carrying w
+let shield_rate w = share w.shielded w
 let grabs_per_round w = if w.rounds = 0 then 0. else float w.grabs /. float w.rounds
+let detour_rate w = share w.detoured w
+let cut_off_rate w = share w.cut_off w
+let average_detour w = if w.detoured = 0 then 0. else w.detour_sum /. float w.detoured
 
 let best_player ag : (module Strategy.S) =
   (module struct
     let decide w e = Ppo.best_action ag (Ppo.observation ag w e)
+  end)
+
+let noisy_player ?(scale = 1.) ?(rho = 0.) rng ag : (module Strategy.S) =
+  (* each entity's noise, by id, so one player can drive several *)
+  let noise = Hashtbl.create 2 in
+  (module struct
+    let decide w (e : Entity.t) =
+      let n = Ppo.next_noise rng ~rho (Hashtbl.find_opt noise e.id) in
+      Hashtbl.replace noise e.id n;
+      let a, _ = Ppo.act_with rng ag ~noise:(Array.map (( *. ) scale) n) (Ppo.observation ag w e) in
+      Ppo.to_action a
+  end)
+
+let repeat ~every strat : (module Strategy.S) =
+  if every < 1 then invalid_arg "Trainer.repeat: every must be at least 1";
+  let module S = (val strat : Strategy.S) in
+  (* by entity id: the move it last decided and how many more steps it
+     lasts *)
+  let held = Hashtbl.create 2 in
+  (module struct
+    let decide w (e : Entity.t) =
+      match Hashtbl.find_opt held e.id with
+      | Some (left, a) when left > 0 ->
+          Hashtbl.replace held e.id (left - 1, a);
+          a
+      | _ ->
+          let a = S.decide w e in
+          Hashtbl.replace held e.id (every - 1, a);
+          a
   end)

@@ -29,6 +29,10 @@ let shield = ref 0.
 let jitter = ref 0.
 let path_shaping = ref 0.
 let rules = ref Rules.current
+let repeat = ref None
+let noise_halflife = ref 0.
+let detour = ref 0.
+let freeze_hunter = ref false
 
 let positive name set x =
   if x <= 0 then raise (Arg.Bad (name ^ " must be greater than 0"));
@@ -117,6 +121,34 @@ let speclist =
       " the rules to play by (see Rules): classic (hunter slower, every move \
        full speed), rebalanced (hunter faster) or current (the default: \
        rebalanced, and short moves are slower)" );
+    ( "--repeat",
+      Arg.Int (positive "--repeat" (fun n -> repeat := Some n)),
+      " decide every N steps of 0.05 s and keep moving the same way in \
+       between, e.g. --repeat=4 (0.2 s; see Trainer.play_ppo). Saved with the \
+       model, so the game plays it the same way (default: the --in file's, \
+       else 1)" );
+    ( "--noise-halflife",
+      Arg.Float
+        (fun x ->
+          if Float.is_nan x || x < 0. then raise (Arg.Bad "--noise-halflife must be 0 or more");
+          noise_halflife := x),
+      " let the exploration noise carry over between decisions, forgetting \
+       half of it in this many game seconds, so exploring sweeps instead of \
+       shaking, e.g. --noise-halflife=0.5 (default 0: fresh noise every \
+       decision)" );
+    ( "--detour-bonus",
+      Arg.Float
+        (fun x ->
+          if Float.is_nan x || x < 0. then raise (Arg.Bad "--detour-bonus must be 0 or more");
+          detour := x),
+      " pay the hider extra survival reward (and take it from the hunter) for \
+       the detour its blocks force on the hunter, this much more in full from \
+       a detour of 100 units (see Trainer.forced_detour), e.g. \
+       --detour-bonus=1 (default 0: none)" );
+    ( "--freeze-hunter",
+      Arg.Set freeze_hunter,
+      " the hunter plays its network but does not learn, so the hider trains \
+       against a fixed opponent (saved unchanged with --out)" );
     ( "--upgrade",
       Arg.Set upgrade,
       " turn the V1 (pre-blocks) networks loaded into V2 networks whose best \
@@ -164,7 +196,8 @@ let usage =
    [--hunter=ppo|greedy] [--speed=X] [--batch=N] [--out=FILE] [--in=FILE] \
    [--hider-in=FILE] [--hunter-in=FILE] [--python=CMD] [--map=blocks|classic] \
    [--upgrade] [--rays] [--waypoint] [--reset-noise] [--log=FILE] [--encourage-holding] \
-   [--checkpoint-every=N] [--shield-bonus=X] [--jitter=X] [--path-shaping=X] [--rules=classic|rebalanced|current]"
+   [--checkpoint-every=N] [--shield-bonus=X] [--jitter=X] [--path-shaping=X] [--rules=classic|rebalanced|current] \
+   [--repeat=N] [--noise-halflife=S] [--detour-bonus=X] [--freeze-hunter]"
 
 (* [checkpoint_name out n] is where the checkpoint after round [n] of a run
    saving to [out] goes: [out] without its extension, then .roundN.txt *)
@@ -429,12 +462,21 @@ let () =
     | Some s -> s
     | None -> Random.State.bits (Random.State.make_self_init ())
   in
+  (* --repeat, or the first file's (--in, else --hider-in, else
+     --hunter-in), else 1 *)
+  let repeat =
+    match (!repeat, any_input ()) with
+    | Some n, _ -> n
+    | None, Some f -> (List.assoc f loaded : Weights.t).repeat
+    | None, None -> 1
+  in
   let side_name b = if b then "ppo" else "greedy" in
   let file_opt name = function None -> "" | Some f -> Printf.sprintf " --%s=%s" name f in
   (* the options as given on the command line, so the run can be repeated *)
   Printf.printf
     "train --rounds=%d --time=%g --seed=%d --hider=%s --hunter=%s --speed=%g \
-     --batch=%d%s%s%s%s --map=%s%s%s --shield-bonus=%g --jitter=%g --path-shaping=%g --rules=%s  (dt %g s)\n\
+     --batch=%d%s%s%s%s --map=%s%s%s --shield-bonus=%g --jitter=%g --path-shaping=%g --rules=%s \
+     --repeat=%d --noise-halflife=%g --detour-bonus=%g%s  (dt %g s)\n\
      %!"
     !rounds !time_limit seed (side_name !hider_ppo) (side_name !hunter_ppo) !speed !batch
     (file_opt "out" !out) (file_opt "in" !input) (file_opt "hider-in" !hider_in)
@@ -442,7 +484,10 @@ let () =
     (if !classic then "classic" else "blocks")
     (if !upgrade then " --upgrade" else "")
     ((if !rays then " --rays" else "") ^ if !waypoint then " --waypoint" else "")
-    !shield !jitter !path_shaping !rules.name Trainer.dt;
+    !shield !jitter !path_shaping !rules.name repeat !noise_halflife !detour
+    (if !freeze_hunter then " --freeze-hunter" else "")
+    Trainer.dt;
+  if !freeze_hunter && not !hunter_ppo then fail "--freeze-hunter needs --hunter=ppo";
   List.iter
     (fun (f, (w : Weights.t)) -> Printf.printf "loaded %s (saved by a run with --seed=%d)\n" f w.seed)
     loaded;
@@ -517,7 +562,7 @@ let () =
   | Some _, Some f ->
       let file = checkpoint_name f 0 in
       Weights.save file
-        { seed; hider = Option.map Ppo.agent hider; hunter = Option.map Ppo.agent hunter };
+        { seed; repeat; hider = Option.map Ppo.agent hider; hunter = Option.map Ppo.agent hunter };
       Printf.printf "checkpoint: %s\n%!" file
   | _ -> ());
   let batch_watch = ref (Trainer.watch ()) in
@@ -539,7 +584,8 @@ let () =
           ~on_step:(fun g o ->
             Trainer.count_step !batch_watch g o;
             show g o)
-          ~shield:!shield ~jitter:!jitter ~path_shaping:!path_shaping ~rules:!rules rng ~time_limit:!time_limit
+          ~shield:!shield ~detour:!detour ~jitter:!jitter ~path_shaping:!path_shaping ~repeat
+          ~noise_halflife:!noise_halflife ~rules:!rules rng ~time_limit:!time_limit
           ~hider:(Option.map Ppo.agent hider) ~hunter:(Option.map Ppo.agent hunter) w
       in
       let wall = Unix.gettimeofday () -. t0 in
@@ -568,9 +614,11 @@ let () =
             l
         in
         let t0 = Unix.gettimeofday () in
-        let hider_u = update hider hider_xp and hunter_u = update hunter hunter_xp in
+        let hider_u = update hider hider_xp in
+        let hunter_u = if !freeze_hunter then None else update hunter hunter_xp in
         let learner = Option.map (fun (l, _, _) -> l) in
-        let hider = learner hider_u and hunter = learner hunter_u in
+        let hider = learner hider_u in
+        let hunter = if !freeze_hunter then hunter else learner hunter_u in
         if hider <> None || hunter <> None then begin
           Printf.printf "  updated after round %d in %.2f s\n%!" i
             (Unix.gettimeofday () -. t0);
@@ -618,7 +666,7 @@ let () =
         | Some every, Some f when i mod every = 0 && i < !rounds ->
             let file = checkpoint_name f i in
             Weights.save file
-              { seed; hider = Option.map Ppo.agent hider; hunter = Option.map Ppo.agent hunter };
+              { seed; repeat; hider = Option.map Ppo.agent hider; hunter = Option.map Ppo.agent hunter };
             Printf.printf "  checkpoint: %s\n%!" file
         | _ -> ());
         loop (i + 1) hider hunter [] [] [] Trainer.empty tally (game_total +. secs)
@@ -646,7 +694,7 @@ let () =
   (match !out with
   | Some f ->
       Weights.save f
-        { seed; hider = Option.map Ppo.agent hider; hunter = Option.map Ppo.agent hunter };
+        { seed; repeat; hider = Option.map Ppo.agent hider; hunter = Option.map Ppo.agent hunter };
       Printf.printf "saved to %s\n" f
   | None ->
       if !hider_ppo || !hunter_ppo then

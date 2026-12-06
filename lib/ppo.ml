@@ -356,15 +356,38 @@ let policy_log_prob ~out ~log_std a =
 
 let action_log_prob ag o a = policy_log_prob ~out:(mean ag o) ~log_std:ag.log_std a
 
-let act rng ag o =
+(* Exploration noise halflife in game seconds: how long it takes the noise
+   on a move to forget half of where it was (see [noise_rho]). 0 draws it
+   fresh every decision, so the move shakes; a few tenths of a second makes
+   it sweep. *)
+let noise_halflife = 0.5
+
+let noise_rho ?(halflife = noise_halflife) ~dt () =
+  if halflife <= 0. then 0. else 0.5 ** (dt /. halflife)
+
+(* AR(1): every entry stays standard normal on its own, whatever [rho], so
+   the per-step Gaussian [log_prob] is still the right density of each move
+   taken alone *)
+let next_noise rng ~rho prev =
+  let fresh = Array.init 2 (fun _ -> normal rng) in
+  match prev with
+  | Some p when rho > 0. ->
+      let k = sqrt (1. -. (rho *. rho)) in
+      Array.mapi (fun i z -> (rho *. p.(i)) +. (k *. z)) fresh
+  | _ -> fresh
+
+let act_with rng ag ~noise o =
   let out = Mlp.forward ag.policy o in
-  let move = Array.init 2 (fun i -> out.(i) +. (exp ag.log_std.(i) *. normal rng)) in
+  let move = Array.init 2 (fun i -> out.(i) +. (exp ag.log_std.(i) *. noise.(i))) in
   let a =
     if Array.length out = 3 then
       Array.append move [| (if Random.State.float rng 1. < sigmoid out.(2) then 1. else 0.) |]
     else move
   in
   (a, policy_log_prob ~out ~log_std:ag.log_std a)
+
+(* draws the move's noise, then the grab, in the order [act] always has *)
+let act rng ag o = act_with rng ag ~noise:(next_noise rng ~rho:0. None) o
 
 let to_action a =
   Strategy.{ dir = Vec2d.{ x = a.(0); y = a.(1) }; grab = Array.length a = 3 && a.(2) > 0.5 }

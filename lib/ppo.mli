@@ -219,6 +219,34 @@ val act : Random.State.t -> agent -> float array -> float array * float
     policy using [rng] (the move, then the grab as [0.] or [1.] if [ag]
     grabs), and is [(a, action_log_prob ag o a)]. *)
 
+val noise_halflife : float
+(** [0.5], the suggested exploration noise halflife in game seconds (see
+    [noise_rho]). *)
+
+val noise_rho : ?halflife:float -> dt:float -> unit -> float
+(** [noise_rho ~halflife ~dt ()] is how much of its last value the
+    exploration noise keeps from one decision to the next when decisions
+    are [dt] game seconds apart: [0.5 ** (dt /. halflife)], so after
+    [halflife] (default [noise_halflife]) seconds it has forgotten half.
+    [0.] if [halflife <= 0.]: fresh noise every decision. *)
+
+val next_noise : Random.State.t -> rho:float -> float array option -> float array
+(** [next_noise rng ~rho prev] is the next exploration noise of a move, 2
+    numbers: fresh standard normals drawn from [rng] if [prev] is [None] or
+    [rho <= 0.], otherwise [rho *. p + sqrt (1 - rho^2) *. z] for each entry
+    [p] of [prev] and fresh standard normal [z] (an AR(1) process). If
+    [prev] is standard normal, so is each entry of the result, so a move
+    taken with it on its own still has the density [log_prob] gives.
+    Always draws exactly 2 normals from [rng].
+    Requires: [0. <= rho < 1.]; [prev], if any, has 2 entries. *)
+
+val act_with : Random.State.t -> agent -> noise:float array -> float array -> float array * float
+(** [act_with rng ag ~noise o] is [act rng ag o] with the move's standard
+    normal noise given: the move is the policy's mean plus [noise] times
+    [noise ag], entry by entry; the grab, if [ag] grabs, is still drawn from
+    [rng]. Is [(a, action_log_prob ag o a)].
+    Requires: [noise] has 2 entries. *)
+
 val to_action : float array -> Strategy.action
 (** [to_action a] is the move [(a.(0), a.(1))] that grabs if [a] has a third
     entry above [0.5]. *)

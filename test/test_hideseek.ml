@@ -1033,7 +1033,7 @@ let weights_tests =
       with_temp (fun file ->
           let h = Ppo.init (Random.State.make [| 1 |])
           and u = Ppo.init (Random.State.make [| 2 |]) in
-          Weights.save file { seed = 42; hider = Some h; hunter = Some u };
+          Weights.save file { seed = 42; repeat = 1; hider = Some h; hunter = Some u };
           let w = Weights.load file in
           assert_equal ~printer:string_of_int 42 w.seed;
           assert_bool "hider" (same_agent h (Option.get w.hider));
@@ -1041,7 +1041,7 @@ let weights_tests =
     ( "save then load, hunter only" >:: fun _ ->
       with_temp (fun file ->
           let u = Ppo.init (Random.State.make [| 2 |]) in
-          Weights.save file { seed = 7; hider = None; hunter = Some u };
+          Weights.save file { seed = 7; repeat = 1; hider = None; hunter = Some u };
           let w = Weights.load file in
           assert_equal 7 w.seed;
           assert_bool "no hider" (w.hider = None);
@@ -1497,7 +1497,7 @@ let ppo_v2_tests =
     ( "write then read a V2 agent" >:: fun _ ->
       let ag = upgraded () in
       with_temp (fun file ->
-          Weights.save file { seed = 1; hider = Some ag; hunter = None };
+          Weights.save file { seed = 1; repeat = 1; hider = Some ag; hunter = None };
           let ag' = Option.get (Weights.load file).hider in
           assert_equal Ppo.V2 (Ppo.version ag');
           let o = [| 0.3; 0.6; 0.2; 0.9; 0.1; 0.1; 1. |] in
@@ -1941,7 +1941,7 @@ let ppo_v3_tests =
     ( "a V3 agent saves and loads back the same" >:: fun _ ->
       with_temp (fun file ->
           let ag = v3_hider () in
-          Weights.save file { seed = 1; hider = Some ag; hunter = None };
+          Weights.save file { seed = 1; repeat = 1; hider = Some ag; hunter = None };
           let back = Option.get (Weights.load file).hider in
           assert_equal Ppo.V3 (Ppo.version back);
           let o = Array.init 15 (fun i -> 0.05 *. float i) in
@@ -2001,6 +2001,269 @@ let path_shaping_tests =
       let hunter = diff (fun ex -> ex.Trainer.hunter) and hider = diff (fun ex -> ex.Trainer.hider) in
       assert_bool "shaping changed something" (Array.exists (fun d -> Float.abs d > 1e-6) hunter);
       assert_floats hunter (Array.map (fun d -> -.d) hider) );
+  ]
+
+(* ---------- smoother movement: action repeat and correlated noise ---------- *)
+
+(* the rewards that gave [samples] their advantages and returns under
+   [Ppo.gae ~gamma ~lambda ~bootstrap]: GAE run backwards *)
+let rewards_of ~gamma ~lambda ~bootstrap (samples : Ppo.sample array) =
+  let n = Array.length samples in
+  let v i = if i = n then bootstrap else samples.(i).ret -. samples.(i).adv in
+  let adv i = if i = n then 0. else samples.(i).adv in
+  Array.init n (fun i -> adv i -. (gamma *. lambda *. adv (i + 1)) -. (gamma *. v (i + 1)) +. v i)
+
+(* a strategy that counts how often it is asked, and moves by the count *)
+let counting () =
+  let calls = ref 0 in
+  ( calls,
+    (module struct
+      let decide _ _ =
+        incr calls;
+        Strategy.move (v (float !calls) 0.)
+    end : Strategy.S) )
+
+let repeat_round ?(time_limit = 60.) ?noise_halflife ?path_shaping ?on_step ~repeat ~hunter () =
+  let ag seed = Some (Ppo.init ~version:Ppo.V3 (Random.State.make [| seed |])) in
+  Trainer.play_ppo ?noise_halflife ?path_shaping ?on_step ~repeat (Random.State.make [| 0 |])
+    ~time_limit ~hider:(ag 1) ~hunter:(if hunter then ag 2 else None) World.default
+
+let smooth_tests =
+  [
+    ( "noise_rho: 0 when off, 0.5 after one halflife" >:: fun _ ->
+      assert_equal ~cmp:feq 0. (Ppo.noise_rho ~halflife:0. ~dt:0.2 ());
+      assert_equal ~cmp:feq 0.5 (Ppo.noise_rho ~halflife:0.2 ~dt:0.2 ());
+      assert_equal ~cmp:feq (0.5 ** (0.2 /. Ppo.noise_halflife)) (Ppo.noise_rho ~dt:0.2 ()) );
+    ( "act is act_with of fresh noise" >:: fun _ ->
+      let ag = Ppo.init ~version:Ppo.V2 ~grab:true (Random.State.make [| 4 |]) in
+      let o = Ppo.observe_v2 ppo_world (List.hd (World.entities ppo_world)) in
+      List.iter
+        (fun seed ->
+          let a, l = Ppo.act (Random.State.make [| seed |]) ag o in
+          let rng = Random.State.make [| seed |] in
+          let noise = Ppo.next_noise rng ~rho:0. None in
+          let a', l' = Ppo.act_with rng ag ~noise o in
+          assert_floats a a';
+          assert_equal ~cmp:feq l l')
+        [ 1; 2; 3 ] );
+    ( "next_noise: rho * prev + sqrt (1 - rho^2) * fresh" >:: fun _ ->
+      let fresh = Ppo.next_noise (Random.State.make [| 8 |]) ~rho:0. None in
+      let p = [| 1.5; -0.25 |] and rho = 0.6 in
+      let got = Ppo.next_noise (Random.State.make [| 8 |]) ~rho (Some p) in
+      assert_floats (Array.mapi (fun i z -> (rho *. p.(i)) +. (sqrt (1. -. (rho *. rho)) *. z)) fresh) got;
+      assert_floats fresh (Ppo.next_noise (Random.State.make [| 8 |]) ~rho:0. (Some p)) );
+    ( "next_noise stays standard normal, correlated rho from step to step" >:: fun _ ->
+      let rng = Random.State.make [| 2 |] and rho = 0.9 and n = 40000 in
+      let xs = Array.make n 0. in
+      let prev = ref None in
+      for i = 0 to n - 1 do
+        let z = Ppo.next_noise rng ~rho !prev in
+        prev := Some z;
+        xs.(i) <- z.(0)
+      done;
+      let mean = Array.fold_left ( +. ) 0. xs /. float n in
+      let var = Array.fold_left (fun a x -> a +. ((x -. mean) ** 2.)) 0. xs /. float n in
+      let lag = ref 0. in
+      for i = 1 to n - 1 do
+        lag := !lag +. ((xs.(i) -. mean) *. (xs.(i - 1) -. mean))
+      done;
+      let corr = !lag /. float (n - 1) /. var in
+      assert_bool (Printf.sprintf "mean %g" mean) (Float.abs mean < 0.1);
+      assert_bool (Printf.sprintf "variance %g" var) (Float.abs (var -. 1.) < 0.1);
+      assert_bool (Printf.sprintf "lag-1 correlation %g" corr) (Float.abs (corr -. rho) < 0.03) );
+    ( "noisy_player with the defaults plays as Ppo.act does" >:: fun _ ->
+      let ag = Ppo.init ~version:Ppo.V2 ~grab:true (Random.State.make [| 4 |]) in
+      let e = List.hd (World.entities ppo_world) in
+      let module P = (val Trainer.noisy_player (Random.State.make [| 5 |]) ag) in
+      let rng = Random.State.make [| 5 |] in
+      for _ = 1 to 3 do
+        let want = Ppo.to_action (fst (Ppo.act rng ag (Ppo.observation ag ppo_world e))) in
+        assert_equal want (P.decide ppo_world e)
+      done );
+    ( "noisy_player at scale 0 plays the mean move" >:: fun _ ->
+      let ag = Ppo.init ~version:Ppo.V2 (Random.State.make [| 4 |]) in
+      let e = List.hd (World.entities ppo_world) in
+      let module P = (val Trainer.noisy_player ~scale:0. ~rho:0.5 (Random.State.make [| 5 |]) ag) in
+      assert_equal (Ppo.best_action ag (Ppo.observation ag ppo_world e)) (P.decide ppo_world e) );
+    ( "repeat asks every n calls, for each entity apart" >:: fun _ ->
+      let calls, s = counting () in
+      let module R = (val Trainer.repeat ~every:3 s) in
+      let a = mk ~id:0 0. 0. and b = mk ~id:1 50. 50. in
+      let xs e = List.init 7 (fun _ -> (R.decide ppo_world e).dir.x) in
+      assert_equal ~printer:(fun l -> String.concat "," (List.map string_of_float l))
+        [ 1.; 1.; 1.; 2.; 2.; 2.; 3. ] (xs a);
+      assert_equal ~printer:(fun l -> String.concat "," (List.map string_of_float l))
+        [ 4.; 4.; 4.; 5.; 5.; 5.; 6. ] (xs b);
+      assert_equal 6 !calls );
+    ( "repeat ~every:1 asks every time" >:: fun _ ->
+      let calls, s = counting () in
+      let module R = (val Trainer.repeat ~every:1 s) in
+      for _ = 1 to 4 do ignore (R.decide ppo_world (mk 0. 0.)) done;
+      assert_equal 4 !calls );
+    ( "repeat rejects every < 1" >:: fun _ ->
+      assert_raises (Invalid_argument "Trainer.repeat: every must be at least 1") (fun () ->
+          Trainer.repeat ~every:0 (module Strategy.Stay)) );
+    ( "play_ppo rejects repeat < 1" >:: fun _ ->
+      assert_raises (Invalid_argument "Trainer.play_ppo: repeat must be at least 1") (fun () ->
+          repeat_round ~repeat:0 ~hunter:false ()) );
+    ( "play_ppo ~repeat:4: one sample per 4 steps, moves held in between" >:: fun _ ->
+      let moves = ref [] and last = ref None in
+      let on_step g _ =
+        let p = (List.hd (World.hiders (Game.world g))).pos in
+        (match !last with Some q -> moves := Vec2d.sub p q :: !moves | None -> ());
+        last := Some p
+      in
+      let _, secs, ex = repeat_round ~time_limit:2. ~on_step ~repeat:4 ~hunter:true () in
+      let steps = int_of_float (Float.round (secs /. Trainer.dt)) in
+      assert_equal ~printer:string_of_int ((steps + 3) / 4) (Array.length ex.hider);
+      assert_equal ~printer:string_of_int ((steps + 3) / 4) (Array.length ex.hunter);
+      (* a change of move can only come on the first step of a decision *)
+      let moves = Array.of_list (List.rev !moves) in
+      Array.iteri
+        (fun i d ->
+          (* moves.(i) is step i + 1 *)
+          if i > 0 && (i + 1) mod 4 <> 0 && Vec2d.dist d moves.(i - 1) > 1e-6 then
+            (* only a wall or block may cut a held move short *)
+            assert_bool (Printf.sprintf "step %d changed course" (i + 1))
+              (Vec2d.len d < Vec2d.len moves.(i - 1) +. 1e-6))
+        moves );
+    ( "play_ppo ~repeat:4: a caught hider's decisions earn their steps' discounted survival" >:: fun _ ->
+      let o, secs, ex = repeat_round ~repeat:4 ~hunter:false () in
+      assert_equal Game.Hunters_win o;
+      let steps = int_of_float (Float.round (secs /. Trainer.dt)) in
+      let g = Ppo.gamma ~dt:Trainer.dt in
+      let gk = Ppo.gamma ~dt:(4. *. Trainer.dt) and lk = Ppo.lambda ~dt:(4. *. Trainer.dt) in
+      let want =
+        Array.init (Array.length ex.hider) (fun d ->
+            let r = ref 0. in
+            for j = 0 to 3 do
+              (* every step but the catching one, the last, is survived *)
+              if (4 * d) + j < steps - 1 then r := !r +. ((g ** float j) *. (1. -. g))
+            done;
+            !r)
+      in
+      assert_floats want (rewards_of ~gamma:gk ~lambda:lk ~bootstrap:0. ex.hider) );
+    ( "play_ppo ~repeat:4: path shaping is paid once per decision" >:: fun _ ->
+      let worlds = ref [] in
+      let on_step g o = if o <> Game.Hiders_win then worlds := Game.world g :: !worlds in
+      let _, _, plain = repeat_round ~time_limit:5.1 ~repeat:4 ~hunter:true () in
+      let o, _, shaped =
+        repeat_round ~time_limit:5.1 ~path_shaping:0.5 ~on_step ~repeat:4 ~hunter:true ()
+      in
+      assert_equal ~msg:"cut off by time, mid-decision" Game.Hiders_win o;
+      (* the world before each step, then after the last *)
+      let ws = Array.of_list (World.default :: List.rev !worlds) in
+      let steps = Array.length ws - 1 in
+      assert_bool "the last decision is cut short" (steps mod 4 <> 0);
+      let g = Ppo.gamma ~dt:Trainer.dt in
+      let phi i = Trainer.path_potential ws.(i) in
+      let want =
+        Array.init ((steps + 3) / 4) (fun d ->
+            let first = 4 * d and last = min steps ((4 * d) + 4) in
+            0.5 *. (((g ** float (last - first)) *. phi last) -. phi first))
+      in
+      let gk = Ppo.gamma ~dt:(4. *. Trainer.dt) and lk = Ppo.lambda ~dt:(4. *. Trainer.dt) in
+      (* same moves, so the bootstrap value is the same and cancels *)
+      let r ex = rewards_of ~gamma:gk ~lambda:lk ~bootstrap:0. ex.Trainer.hunter in
+      assert_floats want (Array.map2 ( -. ) (r shaped) (r plain)) );
+    ( "play_ppo ~noise_halflife: other moves, each with its own Gaussian log density" >:: fun _ ->
+      let ag = Ppo.init ~version:Ppo.V3 (Random.State.make [| 1 |]) in
+      let _, _, fresh = repeat_round ~time_limit:2. ~repeat:2 ~hunter:true () in
+      let _, _, swept = repeat_round ~time_limit:2. ~noise_halflife:0.5 ~repeat:2 ~hunter:true () in
+      assert_bool "different moves" (fresh.hider.(3).act <> swept.hider.(3).act);
+      Array.iter
+        (fun (s : Ppo.sample) -> assert_equal ~cmp:feq (Ppo.action_log_prob ag s.obs s.act) s.logp)
+        swept.hider );
+    ( "play_ppo ~noise_halflife: consecutive noise is correlated" >:: fun _ ->
+      (* fixed observations aside, the move minus its mean is the noise *)
+      let ag = Ppo.init ~version:Ppo.V3 (Random.State.make [| 1 |]) in
+      let corr halflife =
+        let _, _, ex = repeat_round ~time_limit:30. ~noise_halflife:halflife ~repeat:1 ~hunter:true () in
+        let z = Array.map (fun (s : Ppo.sample) -> s.act.(0) -. (Ppo.mean ag s.obs).(0)) ex.hider in
+        let n = Array.length z in
+        let num = ref 0. and den = ref 0. in
+        for i = 1 to n - 1 do
+          num := !num +. (z.(i) *. z.(i - 1));
+          den := !den +. (z.(i) *. z.(i))
+        done;
+        !num /. !den
+      in
+      assert_bool "fresh noise is uncorrelated" (Float.abs (corr 0.) < 0.2);
+      assert_bool "swept noise is" (corr 0.5 > 0.8) );
+    ( "forced_detour: a block in the way makes the hunter go around" >:: fun _ ->
+      let d = Trainer.forced_detour (shield_world (90., 30.) (90., 150.)) in
+      assert_bool (Printf.sprintf "detour %g" d) (d > 10. && d < infinity) );
+    ( "forced_detour: none on a clear line" >:: fun _ ->
+      assert_equal ~cmp:feq ~printer:string_of_float 0.
+        (Trainer.forced_detour (shield_world (90., 30.) (150., 30.))) );
+    ( "forced_detour: infinite when the blocks cut the hunter off, 0 once caught" >:: fun _ ->
+      (* a 100 x 40 corridor sealed in the middle by a block *)
+      let wall x y w h = Rect.{ pos = Vec2d.{ x; y }; w; h } in
+      let walls = [ wall (-10.) (-10.) 10. 60.; wall 100. (-10.) 10. 60.; wall 0. (-10.) 100. 10.; wall 0. 40. 100. 10. ] in
+      let w =
+        World.init ~walls
+          ~entities:[ mk ~id:0 ~role:Entity.Hider 85. 15.; mk ~id:1 ~role:Entity.Hunter 5. 15. ]
+      in
+      assert_equal ~cmp:feq 0. (Trainer.forced_detour w);
+      let sealed = World.with_blocks w [ wall 45. 0. 10. 40. ] in
+      assert_equal infinity (Trainer.forced_detour sealed);
+      let caught =
+        World.with_entities sealed (List.map (fun (e : Entity.t) -> if e.role = Hider then dead e else e) (World.entities sealed))
+      in
+      assert_equal ~cmp:feq 0. (Trainer.forced_detour caught) );
+    ( "play_ppo detour bonus raises the hider's returns, same moves" >:: fun _ ->
+      let w = shield_world (90., 30.) (90., 150.) in
+      let round detour =
+        Trainer.play_ppo ~detour (Random.State.make [| 0 |]) ~time_limit:1.
+          ~hider:(Some (Ppo.init ~version:V2 ~grab:true (Random.State.make [| 1 |])))
+          ~hunter:None w
+      in
+      let _, s0, e0 = round 0. and _, s1, e1 = round 1. in
+      assert_equal ~cmp:feq s0 s1;
+      assert_floats
+        (Array.map (fun (s : Ppo.sample) -> s.obs.(0)) e0.hider)
+        (Array.map (fun (s : Ppo.sample) -> s.obs.(0)) e1.hider);
+      assert_bool "first return higher with the bonus" (e1.hider.(0).ret > e0.hider.(0).ret +. 1e-6) );
+    ( "watch ~detours counts detours; plain watch does not" >:: fun _ ->
+      let g = Game.init ~time_limit:1. (shield_world (90., 30.) (90., 150.)) [ (module Strategy.Stay); (module Strategy.Stay) ] in
+      let g, o = Game.step g Trainer.dt in
+      let on = Trainer.watch ~detours:true () and off = Trainer.watch () in
+      Trainer.count_step on g o;
+      Trainer.count_step off g o;
+      assert_equal ~cmp:feq 1. (Trainer.detour_rate on);
+      assert_bool "average detour" (Trainer.average_detour on > 10.);
+      assert_equal ~cmp:feq 0. (Trainer.cut_off_rate on);
+      assert_equal ~cmp:feq 0. (Trainer.detour_rate off);
+      assert_equal ~cmp:feq 0. (Trainer.average_detour off) );
+    ( "Weights: repeat round-trips; repeat 1 is not written" >:: fun _ ->
+      let ag = Ppo.init (Random.State.make [| 1 |]) in
+      let file = Filename.temp_file "weights" ".txt" in
+      Fun.protect
+        ~finally:(fun () -> Sys.remove file)
+        (fun () ->
+          Weights.save file { seed = 3; repeat = 4; hider = Some ag; hunter = None };
+          assert_equal ~printer:string_of_int 4 (Weights.load file).repeat;
+          Weights.save file { seed = 3; repeat = 1; hider = Some ag; hunter = None };
+          assert_equal 1 (Weights.load file).repeat;
+          let ic = open_in file in
+          let text = really_input_string ic (in_channel_length ic) in
+          close_in ic;
+          assert_bool "no repeat line"
+            (not (List.exists (fun l -> String.starts_with ~prefix:"repeat" l)
+                    (String.split_on_char '\n' text)))) );
+    ( "Weights: saved models from before repeat load with repeat 1" >:: fun _ ->
+      assert_equal 1 (Weights.load "../models/blocks-waypoint.txt").repeat );
+    ( "Weights: repeat 0 is refused" >:: fun _ ->
+      let file = Filename.temp_file "weights" ".txt" in
+      Fun.protect
+        ~finally:(fun () -> Sys.remove file)
+        (fun () ->
+          let oc = open_out file in
+          output_string oc "seed 1\nrepeat 0\nend\n";
+          close_out oc;
+          match Weights.load file with
+          | _ -> assert_failure "loaded"
+          | exception Failure _ -> ()) );
   ]
 
 (* ---------- Ppo V4: the way to the opponent ---------- *)
@@ -2093,7 +2356,7 @@ let ppo_v4_tests =
     ( "a V4 agent saves and loads back the same" >:: fun _ ->
       with_temp (fun file ->
           let ag = v4_hunter () in
-          Weights.save file { seed = 1; hider = None; hunter = Some ag };
+          Weights.save file { seed = 1; repeat = 1; hider = None; hunter = Some ag };
           let back = Option.get (Weights.load file).hunter in
           assert_equal Ppo.V4 (Ppo.version back);
           let o = Array.init 18 (fun i -> 0.05 *. float i) in
@@ -2110,7 +2373,7 @@ let ppo_v4_tests =
   ]
 
 let suite =
-  "hideseek" >::: [ "pathfind" >::: pathfind_tests; "ppo_v4" >::: ppo_v4_tests; "path_shaping" >::: path_shaping_tests; "chase" >::: chase_tests; "ppo_v3" >::: ppo_v3_tests; "rules" >::: rules_tests; "vec2d" >::: vec2d_tests; "rect" >::: rect_tests; "physics" >::: physics_tests; "game" >::: game_tests;
+  "hideseek" >::: [ "smooth" >::: smooth_tests; "pathfind" >::: pathfind_tests; "ppo_v4" >::: ppo_v4_tests; "path_shaping" >::: path_shaping_tests; "chase" >::: chase_tests; "ppo_v3" >::: ppo_v3_tests; "rules" >::: rules_tests; "vec2d" >::: vec2d_tests; "rect" >::: rect_tests; "physics" >::: physics_tests; "game" >::: game_tests;
     "shift" >::: shift_tests; "blocks" >::: block_tests; "maps" >::: map_tests;
     "block_spawn" >::: block_spawn_tests; "grab_keys" >::: grab_key_tests;
     "render_blocks" >::: render_block_tests; "widen" >::: widen_tests;

@@ -35,8 +35,9 @@ let rec loop sprites hud start g outcome paused =
       if paused then draw_paused ()
     in
     Display.draw ~extra sprites g outcome;
-    (* Raylib reads the keyboard while drawing; the strategies keep no memory
-       between moves, so going back to [start] is a fresh round *)
+    (* Raylib reads the keyboard while drawing; the strategies only remember
+       their last move for a few frames and their noise, so going back to
+       [start] is a fresh round *)
     if Raylib.is_key_pressed Raylib.Key.M then true
     else if Raylib.is_key_pressed Raylib.Key.R then
       loop sprites hud start start Game.Ongoing false
@@ -48,6 +49,10 @@ let rec loop sprites hud start g outcome paused =
 (* the menu's starting selections, which the flags change *)
 let start =
   ref Menu.{ play_hunter = false; ai = None; map = Auto; time = 20. }
+
+(* how much of its training noise an AI opponent plays with; see
+   [opponent] *)
+let noise = ref 0.5
 
 let set_time t =
   if t <= 0. then raise (Arg.Bad "--time must be greater than 0");
@@ -73,19 +78,41 @@ let speclist =
           fun s -> start := { !start with map = (if s = "classic" then Classic else Blocks) } ),
       "  start the menu with the block map or the original one (default: \
        classic for a model from before blocks, otherwise blocks)" );
+    ( "--noise",
+      Arg.Float
+        (fun x ->
+          if Float.is_nan x || x < 0. then raise (Arg.Bad "--noise must be 0 or more");
+          noise := x),
+      "X  let a model opponent play with X times the exploration noise it \
+       trained with; 0 plays its single best move every time (default 0.5)" );
   ]
 
-let usage = "game [--time=SECONDS] [--ai=FILE] [--play=hider|hunter] [--map=blocks|classic]"
+let usage =
+  "game [--time=SECONDS] [--ai=FILE] [--play=hider|hunter] [--map=blocks|classic] [--noise=X]"
+
+(* frames per second the window aims for; the game steps once per frame *)
+let fps = 60
+
+let rng = Random.State.make_self_init ()
 
 (* [opponent c model side] plays [side] ("hider" or "hunter"): [model]'s
    network for it, or the greedy AI if there is no model or it has no
-   network for that side *)
+   network for that side. The network samples its moves with [!noise] times
+   its training noise, carried over between decisions so it sweeps rather
+   than shakes, and decides as often as it did in training: every
+   [model.repeat] training steps, which is that many times 3 frames *)
 let opponent (c : Menu.choices) (model : Weights.t option) side : (module Strategy.S) =
   match model with
   | None -> (module Greedy_strategy)
   | Some w -> (
       match if side = "hunter" then w.hunter else w.hider with
-      | Some ag -> Trainer.best_player ag
+      | Some ag ->
+          let period = float w.repeat *. Trainer.dt in
+          let player =
+            if !noise <= 0. then Trainer.best_player ag
+            else Trainer.noisy_player ~scale:!noise ~rho:(Ppo.noise_rho ~dt:period ()) rng ag
+          in
+          Trainer.repeat ~every:(max 1 (Float.to_int (Float.round (period *. float fps)))) player
       | None ->
           Printf.printf "note: %s has no %s network, so the greedy AI plays it\n%!"
             (Option.value c.ai ~default:"the model") side;
@@ -124,7 +151,7 @@ let () =
      compositors via xwayland-satellite; resizable windows do *)
   Raylib.set_config_flags Raylib.ConfigFlags.window_resizable;
   Raylib.init_window 662 540 "hideseek";
-  Raylib.set_target_fps 60;
+  Raylib.set_target_fps fps;
   (* Raylib quits on Esc by default; Q matches the old terminal prototype *)
   Raylib.set_exit_key Raylib.Key.Q;
   let sprites = Display.load_sprites () in (*load png images*)
