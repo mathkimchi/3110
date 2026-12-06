@@ -138,6 +138,20 @@ dune exec bin/train.exe -- --in=models/blocks-throttle.txt --upgrade --rays \
   --speed=inf --rounds=2000 --out=models/blocks-rays.txt
 ```
 
+`--path-shaping=X` (off by default; `0.5` is a suggested value) rewards the
+hunter each step it gets closer to the hider *going around walls and
+blocks*, and takes the same from the hider. It is potential-based shaping
+(Ng et al., 1999): the potential is minus the path distance, so over a
+round the rewards add up to how much closer the hunter got, and which
+strategy is best does not change; it just gives the hunter a signal for
+walking around a wall instead of pushing into it. Finding the path every
+step makes training about 3.5x slower.
+
+```sh
+dune exec bin/train.exe -- --in=models/blocks-rays.txt --rays --path-shaping=0.5 \
+  --speed=inf --rounds=2000 --out=models/blocks-path-shaping.txt
+```
+
 `Pathfind` finds shortest paths around walls and blocks on a grid of the
 places an entity fits, and `Chase_strategy` is a hunter that follows them
 (it always knows where the hider is, so it is a baseline, not a fair

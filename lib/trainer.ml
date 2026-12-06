@@ -82,6 +82,21 @@ let shielded w =
         hunters
   | [], _ -> false
 
+let path_shaping_coef = 0.5
+
+let path_potential w =
+  let alive = List.filter (fun (e : Entity.t) -> e.alive) in
+  match (alive (World.hiders w), alive (World.hunters w)) with
+  | h :: _, u :: _ ->
+      let from = Rect.center (Entity.hitbox u) and to_ = Rect.center (Entity.hitbox h) in
+      let d =
+        match Pathfind.distance (Pathfind.for_entity w u) ~from ~to_ with
+        | Some d -> d
+        | None -> Vec2d.dist from to_
+      in
+      -.d /. Ppo.arena
+  | _ -> 0.
+
 type experience = { hider : Ppo.sample array; hunter : Ppo.sample array }
 
 (* one decision a PPO side made; [reward] is filled in after the step *)
@@ -118,7 +133,7 @@ let samples ~bootstrap log =
       { Ppo.obs = s.obs; act = s.act; logp = s.logp; adv = adv.(i); ret = ret.(i) })
     steps
 
-let play_ppo ?(on_step = fun _ _ -> ()) ?(shield = 0.) ?(jitter = 0.) ?rules rng ~time_limit ~hider ~hunter w =
+let play_ppo ?(on_step = fun _ _ -> ()) ?(shield = 0.) ?(jitter = 0.) ?(path_shaping = 0.) ?rules rng ~time_limit ~hider ~hunter w =
   if List.length (World.hiders w) <> 1 || List.length (World.hunters w) <> 1
   then invalid_arg "Trainer.play_ppo: need exactly one hider and one hunter";
   let side agent =
@@ -138,9 +153,17 @@ let play_ppo ?(on_step = fun _ _ -> ()) ?(shield = 0.) ?(jitter = 0.) ?rules rng
   in
   let g = Game.init ?rules ~time_limit w strategies in
   let start = Game.time_left g in
-  let rec go g =
+  let gamma = Ppo.gamma ~dt in
+  let potential w = if path_shaping > 0. then path_potential w else 0. in
+  (* [phi] is [potential] of the world before the step *)
+  let rec go g phi =
     let before = (hider_log.count, hunter_log.count) in
     let g, o = Game.step g dt in
+    (* potential-based shaping (Ng et al. 1999): the hunter earns
+       gamma * phi' - phi for getting closer along the path, the hider the
+       opposite; after a catch phi' is 0, since the round is over *)
+    let phi' = potential (Game.world g) in
+    let shaping = path_shaping *. ((gamma *. phi') -. phi) in
     (* a step the side decided in earns survival (and shield) reward if the
        hider lived through it, minus the jitter penalty if [jitter] is on *)
     let bonus =
@@ -162,15 +185,16 @@ let play_ppo ?(on_step = fun _ _ -> ()) ?(shield = 0.) ?(jitter = 0.) ?rules rng
                   ~current:current.act ()
             | _ -> 0.
           in
-          s.reward <- s.reward +. survival -. penalty
+          let shaped = match role with Entity.Hunter -> shaping | Entity.Hider -> -.shaping in
+          s.reward <- s.reward +. survival -. penalty +. shaped
       | _ -> ()
     in
     credit hider_log Entity.Hider (fst before);
     credit hunter_log Entity.Hunter (snd before);
     on_step g o;
-    if o = Game.Ongoing then go g else (o, start -. Game.time_left g, g)
+    if o = Game.Ongoing then go g phi' else (o, start -. Game.time_left g, g)
   in
-  let o, secs, final = go g in
+  let o, secs, final = go g (potential (Game.world g)) in
   (* a catch really ends the round (value 0 after it); running out of time
      only cuts it off, so the value of where the side stopped stands in for
      the rewards it would have kept getting *)

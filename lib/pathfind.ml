@@ -36,10 +36,47 @@ let build ?(cell = default_cell) ~size obstacles =
   in
   { origin; cell; size; cols; rows; free; obstacles }
 
-let for_entity ?cell w (e : Entity.t) =
+(* [g] with [rects] added as obstacles, the same grid [build] would give for
+   [g]'s obstacles and [rects] if [rects] lie inside [g]'s box. Only checks
+   the cells near each rectangle. *)
+let add g rects =
+  let free = Array.copy g.free in
+  let index lo hi n = (max 0 (int_of_float (Float.floor lo)), min (n - 1) (int_of_float (Float.ceil hi))) in
+  List.iter
+    (fun (r : Rect.t) ->
+      (* cells whose box can reach into [r] *)
+      let c0, c1 = index ((r.pos.x -. g.size -. g.origin.x) /. g.cell) ((r.pos.x +. r.w -. g.origin.x) /. g.cell) g.cols
+      and r0, r1 = index ((r.pos.y -. g.size -. g.origin.y) /. g.cell) ((r.pos.y +. r.h -. g.origin.y) /. g.cell) g.rows in
+      for row = r0 to r1 do
+        for col = c0 to c1 do
+          let i = (row * g.cols) + col in
+          let p = Vec2d.{ x = g.origin.x +. (float col *. g.cell); y = g.origin.y +. (float row *. g.cell) } in
+          if free.(i) && Rect.overlaps (hitbox g.size p) r then free.(i) <- false
+        done
+      done)
+    rects;
+  { g with free; obstacles = g.obstacles @ rects }
+
+(* The walls never move, so the grid of the last walls asked for is kept
+   and only the blocks are added to it each time; the training loop asks
+   for a grid every step. Walls are compared physically: every world made
+   from one map shares its wall list. *)
+let wall_cache : (float * float * Rect.t list * t) option ref = ref None
+
+let walls_grid cell size walls =
+  match !wall_cache with
+  | Some (c, s, ws, g) when c = cell && s = size && ws == walls -> g
+  | _ ->
+      let g = build ~cell ~size walls in
+      wall_cache := Some (cell, size, walls, g);
+      g
+
+let for_entity ?(cell = default_cell) w (e : Entity.t) =
   let held = World.held_block w e.id in
   let blocks = List.filteri (fun i _ -> Some i <> held) (World.blocks w) in
-  build ?cell ~size:e.size (World.walls w @ blocks)
+  match World.walls w with
+  | [] -> build ~cell ~size:e.size blocks
+  | walls -> add (walls_grid cell e.size walls) blocks
 
 let obstacles g = g.obstacles
 let half g = g.size /. 2.

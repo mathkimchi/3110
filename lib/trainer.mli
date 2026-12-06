@@ -48,6 +48,19 @@ val shielded : World.t -> bool
     the center of some living hunter (crossing its inside, not just
     touching its edge). [false] if no hider is alive. *)
 
+val path_shaping_coef : float
+(** [0.5], the suggested [play_ppo ~path_shaping]. The shaping a hunter
+    earns over a round adds up to about [path_shaping] times how many arena
+    widths closer along the path it got, so at [0.5] it stays within about
+    half the range of its survival return: it guides without taking over. *)
+
+val path_potential : World.t -> float
+(** [path_potential w] is minus how far the first living hunter of [w] is
+    from the first living hider going around walls and blocks
+    ([Pathfind.distance] on [Pathfind.for_entity w hunter], or the straight
+    distance if there is no path), divided by [Ppo.arena]; [0.] if either
+    side has no one alive. Closer along the path is higher. *)
+
 type experience = { hider : Ppo.sample array; hunter : Ppo.sample array }
 (** The steps each PPO side took in a round, in order, with advantages and
     returns from [Ppo.gae ~gamma:(Ppo.gamma ~dt) ~lambda:(Ppo.lambda ~dt)]. A side
@@ -57,6 +70,7 @@ val play_ppo :
   ?on_step:(Game.t -> Game.outcome -> unit) ->
   ?shield:float ->
   ?jitter:float ->
+  ?path_shaping:float ->
   ?rules:Rules.t ->
   Random.State.t ->
   time_limit:float ->
@@ -74,7 +88,13 @@ val play_ppo :
     the hider gains from survival and shielding). If [jitter] (default
     [0.]: off) is positive, each PPO side also loses
     [jitter_penalty ~coef:jitter] of its last three moves on every step it
-    decides in, the catching step included. A catch ends the round with zero
+    decides in, the catching step included. If [path_shaping] (default
+    [0.]: off) is positive, on each step a PPO side decides in the hunter
+    also earns [path_shaping *. (gamma *. p' -. p)] and the hider loses it,
+    where [p] and [p'] are [path_potential] of the world before and after
+    the step and [gamma = Ppo.gamma ~dt]: potential-based shaping, which
+    rewards getting closer along the path without changing which strategy
+    is best. A catch ends the round with zero
     bootstrap value; running out of time bootstraps them from that side's value of the
     final world (see [Ppo.gae]). Is [(outcome, seconds, experience)].
     After every step, [on_step g o] (default: does nothing) is called with

@@ -1958,8 +1958,53 @@ let ppo_v3_tests =
         [ ("policy", p', p); ("value", v', v); ("policy asym", sp', sp); ("value asym", sv', sv) ] );
   ]
 
+(* ---------- path shaping ---------- *)
+
+let path_shaping_tests =
+  [
+    ( "path_potential: minus the path distance over the arena" >:: fun _ ->
+      let w = standoff World.classic west east in
+      let d = Option.get (Pathfind.distance classic_grid ~from:east ~to_:west) in
+      assert_equal ~cmp:feq ~printer:string_of_float (-.d /. 400.) (Trainer.path_potential w) );
+    ( "path_potential: higher when closer along the path" >:: fun _ ->
+      let far = standoff World.classic west east and near = standoff World.classic west (v 200. 60.) in
+      assert_bool "closer is higher" (Trainer.path_potential near > Trainer.path_potential far) );
+    ( "path_potential: 0 once the hider is caught" >:: fun _ ->
+      let w = standoff World.classic west east in
+      let w = World.with_entities w (List.map (fun (e : Entity.t) -> if e.role = Hider then dead e else e) (World.entities w)) in
+      assert_equal ~cmp:feq 0. (Trainer.path_potential w) );
+    ( "for_entity's cached wall grid gives the same paths as build" >:: fun _ ->
+      List.iter
+        (fun seed ->
+          let w = spawn seed in
+          let u = List.nth (World.entities w) 1 and h = List.hd (World.entities w) in
+          let fresh = Pathfind.build ~size:u.size (World.walls w @ World.blocks w) in
+          let from = center u and to_ = center h in
+          assert_equal ~msg:(string_of_int seed)
+            (Pathfind.path fresh ~from ~to_)
+            (Pathfind.path (Pathfind.for_entity w u) ~from ~to_))
+        (List.init 20 Fun.id) );
+    ( "shaping is zero-sum and leaves the moves alone" >:: fun _ ->
+      let round path_shaping =
+        let ag seed = Some (Ppo.init ~version:Ppo.V3 (Random.State.make [| seed |])) in
+        Trainer.play_ppo ~path_shaping (Random.State.make [| 0 |]) ~time_limit:5. ~hider:(ag 1)
+          ~hunter:(ag 2) World.default
+      in
+      let o0, s0, plain = round 0. and o1, s1, shaped = round Trainer.path_shaping_coef in
+      assert_equal o0 o1;
+      assert_equal ~cmp:feq s0 s1;
+      let acts (ex : Trainer.experience) = Array.map (fun (s : Ppo.sample) -> s.act) ex.hunter in
+      assert_equal (acts plain) (acts shaped);
+      (* returns are linear in the rewards, and the two sides decide on the
+         same steps, so what shaping adds to one it takes from the other *)
+      let diff side = Array.map2 (fun (a : Ppo.sample) (b : Ppo.sample) -> b.ret -. a.ret) (side plain) (side shaped) in
+      let hunter = diff (fun ex -> ex.Trainer.hunter) and hider = diff (fun ex -> ex.Trainer.hider) in
+      assert_bool "shaping changed something" (Array.exists (fun d -> Float.abs d > 1e-6) hunter);
+      assert_floats hunter (Array.map (fun d -> -.d) hider) );
+  ]
+
 let suite =
-  "hideseek" >::: [ "pathfind" >::: pathfind_tests; "chase" >::: chase_tests; "ppo_v3" >::: ppo_v3_tests; "rules" >::: rules_tests; "vec2d" >::: vec2d_tests; "rect" >::: rect_tests; "physics" >::: physics_tests; "game" >::: game_tests;
+  "hideseek" >::: [ "pathfind" >::: pathfind_tests; "path_shaping" >::: path_shaping_tests; "chase" >::: chase_tests; "ppo_v3" >::: ppo_v3_tests; "rules" >::: rules_tests; "vec2d" >::: vec2d_tests; "rect" >::: rect_tests; "physics" >::: physics_tests; "game" >::: game_tests;
     "shift" >::: shift_tests; "blocks" >::: block_tests; "maps" >::: map_tests;
     "block_spawn" >::: block_spawn_tests; "grab_keys" >::: grab_key_tests;
     "render_blocks" >::: render_block_tests; "widen" >::: widen_tests;

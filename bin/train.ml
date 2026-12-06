@@ -26,6 +26,7 @@ let encourage = ref false
 let checkpoint = ref None
 let shield = ref 0.
 let jitter = ref 0.
+let path_shaping = ref 0.
 let rules = ref Rules.current
 
 let positive name set x =
@@ -100,6 +101,14 @@ let speclist =
       " penalize each side for changing direction twice in a row, by up to \
        this fraction of the survival reward per step, e.g. --jitter=0.05 \
        (default 0: off)" );
+    ( "--path-shaping",
+      Arg.Float
+        (fun x ->
+          if Float.is_nan x || x < 0. then raise (Arg.Bad "--path-shaping must be 0 or more");
+          path_shaping := x),
+      " reward the hunter (and take from the hider) for each step it gets \
+       closer to the hider going around walls and blocks (see \
+       Trainer.play_ppo), e.g. --path-shaping=0.5 (default 0: off)" );
     ( "--rules",
       Arg.Symbol
         ( List.map (fun (r : Rules.t) -> r.name) Rules.all,
@@ -150,7 +159,7 @@ let usage =
    [--hunter=ppo|greedy] [--speed=X] [--batch=N] [--out=FILE] [--in=FILE] \
    [--hider-in=FILE] [--hunter-in=FILE] [--python=CMD] [--map=blocks|classic] \
    [--upgrade] [--rays] [--reset-noise] [--log=FILE] [--encourage-holding] \
-   [--checkpoint-every=N] [--shield-bonus=X] [--jitter=X] [--rules=classic|rebalanced|current]"
+   [--checkpoint-every=N] [--shield-bonus=X] [--jitter=X] [--path-shaping=X] [--rules=classic|rebalanced|current]"
 
 (* [checkpoint_name out n] is where the checkpoint after round [n] of a run
    saving to [out] goes: [out] without its extension, then .roundN.txt *)
@@ -420,7 +429,7 @@ let () =
   (* the options as given on the command line, so the run can be repeated *)
   Printf.printf
     "train --rounds=%d --time=%g --seed=%d --hider=%s --hunter=%s --speed=%g \
-     --batch=%d%s%s%s%s --map=%s%s%s --shield-bonus=%g --jitter=%g --rules=%s  (dt %g s)\n\
+     --batch=%d%s%s%s%s --map=%s%s%s --shield-bonus=%g --jitter=%g --path-shaping=%g --rules=%s  (dt %g s)\n\
      %!"
     !rounds !time_limit seed (side_name !hider_ppo) (side_name !hunter_ppo) !speed !batch
     (file_opt "out" !out) (file_opt "in" !input) (file_opt "hider-in" !hider_in)
@@ -428,7 +437,7 @@ let () =
     (if !classic then "classic" else "blocks")
     (if !upgrade then " --upgrade" else "")
     (if !rays then " --rays" else "")
-    !shield !jitter !rules.name Trainer.dt;
+    !shield !jitter !path_shaping !rules.name Trainer.dt;
   List.iter
     (fun (f, (w : Weights.t)) -> Printf.printf "loaded %s (saved by a run with --seed=%d)\n" f w.seed)
     loaded;
@@ -525,7 +534,7 @@ let () =
           ~on_step:(fun g o ->
             Trainer.count_step !batch_watch g o;
             show g o)
-          ~shield:!shield ~jitter:!jitter ~rules:!rules rng ~time_limit:!time_limit
+          ~shield:!shield ~jitter:!jitter ~path_shaping:!path_shaping ~rules:!rules rng ~time_limit:!time_limit
           ~hider:(Option.map Ppo.agent hider) ~hunter:(Option.map Ppo.agent hunter) w
       in
       let wall = Unix.gettimeofday () -. t0 in
