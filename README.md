@@ -124,6 +124,26 @@ between them, to reward hiding behind blocks and carrying them as shields.
 `--jitter=X` (off by default) takes up to `X` times the survival reward
 from a side for each step where it changed direction twice in a row, the
 most for a back-and-forth reversal; `0.05` is a suggested value.
+`--rays` gives the networks wall sensors (V3): 8 rays from the agent's
+center report how far it is to the nearest wall or block in each compass
+direction, so a network can learn to go around walls instead of into them.
+The network sees sums and differences of the rays rather than the rays
+themselves, so mirroring the map still only flips signs (see
+`Ppo.ray_features`). Fresh networks are then V3; with `--upgrade`, loaded V1
+and V2 networks become V3 networks that play exactly as before until they
+learn to use the new inputs:
+
+```sh
+dune exec bin/train.exe -- --in=models/blocks-throttle.txt --upgrade --rays \
+  --speed=inf --rounds=2000 --out=models/blocks-rays.txt
+```
+
+`Pathfind` finds shortest paths around walls and blocks on a grid of the
+places an entity fits, and `Chase_strategy` is a hunter that follows them
+(it always knows where the hider is, so it is a baseline, not a fair
+opponent). `eval.exe --chase` plays it on any side the model has no network
+for.
+
 `--encourage-holding` rewires a loaded hider so that once it holds a block it
 tends to keep holding it. `--checkpoint-every=N` also saves every N rounds,
 and every batch is logged as a CSV row (`--log=FILE`). To score a saved model

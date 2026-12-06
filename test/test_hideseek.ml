@@ -1454,10 +1454,10 @@ let ppo_v2_tests =
       let jump = (Ppo.mean ag o1).(2) -. (Ppo.mean ag o0).(2) in
       assert_bool (Printf.sprintf "jump %f" jump) (Float.abs (jump -. Ppo.hold_bonus) < 0.5) );
     ( "encourage_holding rejects agents that cannot grab" >:: fun _ ->
-      assert_raises (Invalid_argument "Ppo.encourage_holding: not a V2 agent that grabs") (fun () ->
+      assert_raises (Invalid_argument "Ppo.encourage_holding: not a V2 or V3 agent that grabs") (fun () ->
           Ppo.encourage_holding (Ppo.init ~version:Ppo.V2 (Random.State.make [| 1 |]))) );
     ( "upgrade rejects a V2 agent" >:: fun _ ->
-      assert_raises (Invalid_argument "Ppo.upgrade: agent is already V2") (fun () ->
+      assert_raises (Invalid_argument "Ppo.upgrade: agent is already at that version or newer") (fun () ->
           Ppo.upgrade (Random.State.make [| 1 |]) (v2_hider ())) );
     ( "act grabs as 0 or 1, about sigmoid of the logit often" >:: fun _ ->
       let ag = upgraded () and rng = Random.State.make [| 3 |] in
@@ -1680,8 +1680,286 @@ let rules_tests =
       assert_pos ~x:8.5 ~y:0. (carry Rules.current) );
   ]
 
+(* ---------- Pathfind ---------- *)
+
+(* a 20-unit entity's grid on [w] *)
+let grid20 w = Pathfind.for_entity w (mk ~size:20. 0. 0.)
+let classic_grid = grid20 World.classic
+
+(* every point of [ps] is free and each step to the next is clear *)
+let assert_walkable g ps =
+  List.iter (fun p -> assert_bool "point is free" (Pathfind.free g p)) ps;
+  let rec steps = function
+    | a :: (b :: _ as rest) ->
+        assert_bool "step is clear" (Pathfind.clear g a b);
+        steps rest
+    | _ -> ()
+  in
+  steps ps
+
+(* the classic map's middle wall (x 190-210, y 100-300) is between these *)
+let west = v 100. 200.
+let east = v 300. 200.
+
+let pathfind_tests =
+  [
+    ( "build rejects no obstacles" >:: fun _ ->
+      assert_raises (Invalid_argument "Pathfind.build: no obstacles") (fun () ->
+          Pathfind.build ~size:20. []) );
+    ( "free: open floor yes, overlapping a wall no, flush with it yes" >:: fun _ ->
+      assert_bool "open" (Pathfind.free classic_grid west);
+      assert_bool "in the wall" (not (Pathfind.free classic_grid (v 195. 200.)));
+      assert_bool "flush" (Pathfind.free classic_grid (v 180. 200.)) );
+    ( "clear: through the middle wall no, along it yes" >:: fun _ ->
+      assert_bool "through" (not (Pathfind.clear classic_grid west east));
+      assert_bool "flush along it" (Pathfind.clear classic_grid (v 180. 120.) (v 180. 280.));
+      assert_bool "open floor" (Pathfind.clear classic_grid (v 50. 50.) (v 350. 50.)) );
+    ( "clear: a box 1 unit too wide to pass a gap is stopped" >:: fun _ ->
+      (* a 21-wide box cannot pass between walls 20 apart *)
+      let g =
+        Pathfind.build ~size:21.
+          [ r 0. 0. 100. 10.; r 0. 90. 100. 10.; r 40. 10. 10. 30.; r 40. 60. 10. 30. ]
+      in
+      assert_bool "gap" (not (Pathfind.clear g (v 20. 50.) (v 80. 50.))) );
+    ( "path around the middle wall: walkable, ends near both points" >:: fun _ ->
+      match Pathfind.path classic_grid ~from:west ~to_:east with
+      | None -> assert_failure "no path"
+      | Some ps ->
+          assert_walkable classic_grid ps;
+          assert_bool "starts near west" (Vec2d.dist (List.hd ps) west <= 10.);
+          assert_bool "ends near east" (Vec2d.dist (List.nth ps (List.length ps - 1)) east <= 10.);
+          assert_bool "goes around the wall's end"
+            (List.exists (fun (p : Vec2d.t) -> p.y <= 90. || p.y >= 310.) ps) );
+    ( "distance around the wall: longer than straight, shorter than a detour" >:: fun _ ->
+      match Pathfind.distance classic_grid ~from:west ~to_:east with
+      | None -> assert_failure "no path"
+      | Some d ->
+          (* over an end of the wall: up to (180, 90), flat to (220, 90) so
+             the box clears the wall, and down; with 8-direction moves that
+             is 2 * (80 sqrt 2 + 30) + 40, about 326 *)
+          assert_bool (Printf.sprintf "%f" d) (d > 300. && d < 330.) );
+    ( "distance in the open is the straight distance" >:: fun _ ->
+      match Pathfind.distance classic_grid ~from:(v 50. 50.) ~to_:(v 150. 50.) with
+      | None -> assert_failure "no path"
+      | Some d -> assert_equal ~cmp:feq ~printer:string_of_float 100. d );
+    ( "no path into a closed room" >:: fun _ ->
+      let g =
+        Pathfind.build ~size:10.
+          [ r 0. 0. 200. 10.; r 0. 190. 200. 10.; r 0. 0. 10. 200.; r 190. 0. 10. 200.;
+            (* a room around (150, 150) *)
+            r 120. 120. 60. 5.; r 120. 175. 60. 5.; r 120. 120. 5. 60.; r 175. 120. 5. 60. ]
+      in
+      assert_equal None (Pathfind.path g ~from:(v 40. 40.) ~to_:(v 150. 150.));
+      assert_equal None (Pathfind.next_waypoint g ~from:(v 40. 40.) ~to_:(v 150. 150.)) );
+    ( "next_waypoint in the open is the target" >:: fun _ ->
+      assert_equal (Some (v 300. 50.))
+        (Pathfind.next_waypoint classic_grid ~from:(v 50. 50.) ~to_:(v 300. 50.)) );
+    ( "next_waypoint behind the wall is a clear point past its end" >:: fun _ ->
+      match Pathfind.next_waypoint classic_grid ~from:west ~to_:east with
+      | None -> assert_failure "no waypoint"
+      | Some p ->
+          assert_bool "clear from west" (Pathfind.clear classic_grid west p);
+          assert_bool "not the target" (p <> east);
+          (* the furthest visible point is past the wall's end *)
+          assert_bool "around an end" (p.y < 100. || p.y > 300.) );
+    ( "for_entity: blocks are obstacles, except the one carried" >:: fun _ ->
+      let w = World.default and e = List.hd (World.hiders World.default) in
+      (* the block centered on (100, 100) *)
+      assert_bool "block in the way" (not (Pathfind.free (Pathfind.for_entity w e) (v 100. 100.)));
+      let w = World.with_carrying w [ { hider = e.id; block = 0 } ] in
+      assert_bool "carried block ignored" (Pathfind.free (Pathfind.for_entity w e) (v 100. 100.)) );
+  ]
+
+(* ---------- Chase_strategy ---------- *)
+
+(* a 20-unit hider standing still with center [h] and a hunter with center
+   [u] on [w]'s walls and blocks, under the current rules *)
+let standoff w h u =
+  let at role id (c : Vec2d.t) = { (List.find (fun (e : Entity.t) -> e.role = role) (World.entities w)) with pos = v (c.x -. 10.) (c.y -. 10.); id } in
+  World.with_entities w [ at Entity.Hider 0 h; at Entity.Hunter 1 u ]
+
+let chase_outcome ?(time_limit = 10.) hunter w =
+  let g = Game.init ~time_limit w [ (module Strategy.Stay : Strategy.S); hunter ] in
+  fst (Trainer.play g)
+
+let chase_tests =
+  [
+    ( "direction: straight at a hider in the open, unit length" >:: fun _ ->
+      let w = standoff World.classic (v 300. 50.) (v 50. 50.) in
+      assert_vec ~x:1. ~y:0. (Chase_strategy.direction w (List.nth (World.entities w) 1)) );
+    ( "direction: around the middle wall, not into it" >:: fun _ ->
+      let w = standoff World.classic west east in
+      let d = Chase_strategy.direction w (List.nth (World.entities w) 1) in
+      assert_bool "has a vertical part" (Float.abs d.y > 0.3) );
+    ( "direction: a hider runs like the greedy one" >:: fun _ ->
+      let w = standoff World.classic west east in
+      let h = List.hd (World.entities w) in
+      assert_equal (Greedy_strategy.direction w h) (Chase_strategy.direction w h) );
+    ( "greedy gets stuck behind the middle wall, chase does not" >:: fun _ ->
+      let w = standoff World.classic west east in
+      assert_equal ~printer:string_of_outcome Game.Hiders_win
+        (chase_outcome (module Greedy_strategy) w);
+      assert_equal ~printer:string_of_outcome Game.Hunters_win
+        (chase_outcome (module Chase_strategy) w) );
+    ( "chase catches a still hider from 30 random block-map starts" >:: fun _ ->
+      List.iter
+        (fun seed ->
+          assert_equal ~msg:(string_of_int seed) ~printer:string_of_outcome Game.Hunters_win
+            (chase_outcome (module Chase_strategy) (spawn seed)))
+        (List.init 30 Fun.id) );
+  ]
+
+(* ---------- Ppo V3: wall sensors ---------- *)
+
+let v3_hider () = Ppo.init ~version:Ppo.V3 ~grab:true (Random.State.make [| 5 |])
+
+(* a 20-unit hider with center [c] on [w] *)
+let hider_centered w (c : Vec2d.t) =
+  let h = List.hd (World.hiders w) in
+  let h = { h with pos = v (c.x -. 10.) (c.y -. 10.) } in
+  (World.with_entities w (h :: World.hunters w), h)
+
+(* [w] mirrored by (sx, sy): its entities and blocks (its walls are already
+   symmetric on the maps used) *)
+let mirror_world (sx, sy) w =
+  let flip (p : Vec2d.t) size_x size_y =
+    v (if sx < 0. then 400. -. p.x -. size_x else p.x) (if sy < 0. then 400. -. p.y -. size_y else p.y)
+  in
+  let carrying = World.carrying w in
+  let w' =
+    World.with_entities w
+      (List.map (fun (e : Entity.t) -> { e with pos = flip e.pos e.size e.size }) (World.entities w))
+  in
+  let w' = World.with_blocks w' (List.map (fun (b : Rect.t) -> { b with pos = flip b.pos b.w b.h }) (World.blocks w)) in
+  World.with_carrying w' carrying
+
+let fixed_samples15 ag =
+  let rng = Random.State.make [| 13 |] in
+  let f () = Random.State.float rng 1. -. 0.5 in
+  Array.init 600 (fun _ ->
+      let obs = Array.init 15 (fun i -> if i = 6 then Float.round (f () +. 0.5) else f ()) in
+      let act, logp = Ppo.act rng ag obs in
+      { Ppo.obs; act; logp; adv = 3. *. f (); ret = f () +. 0.5 })
+
+let ppo_v3_tests =
+  [
+    ( "init V3: 15 inputs, version, grab" >:: fun _ ->
+      let ag = v3_hider () in
+      assert_equal Ppo.V3 (Ppo.version ag);
+      assert_bool "grabs" (Ppo.grabs ag);
+      assert_equal 3 (Array.length (Ppo.mean ag (Array.make 15 0.1))) );
+    ( "rays in the open hit the border; a block stops one" >:: fun _ ->
+      (* center (70, 100): the block centered on (100, 100) starts 15 to the east *)
+      let w, h = hider_centered World.default (v 70. 100.) in
+      let rs = Ppo.rays w h in
+      assert_equal ~cmp:feq ~printer:string_of_float (15. /. 400.) rs.(0);
+      (* N: top border's inside edge at y 20 *)
+      assert_equal ~cmp:feq ~printer:string_of_float (80. /. 400.) rs.(2);
+      (* W: left border at x 20 *)
+      assert_equal ~cmp:feq ~printer:string_of_float (50. /. 400.) rs.(4);
+      (* S: the horizontal wall at y 190 *)
+      assert_equal ~cmp:feq ~printer:string_of_float (90. /. 400.) rs.(6) );
+    ( "rays: diagonal distance is along the ray" >:: fun _ ->
+      (* NW from (60, 60) meets the corner region of the border at 40 * sqrt 2 *)
+      let w, h = hider_centered World.default (v 60. 60.) in
+      assert_equal ~cmp:feq ~printer:string_of_float (40. *. sqrt 2. /. 400.) (Ppo.rays w h).(3) );
+    ( "rays: a ray grazing a wall's edge goes past it" >:: fun _ ->
+      (* y = 60 is the top edge of the upper middle wall (y 60-160) *)
+      let w, h = hider_centered World.default (v 60. 60.) in
+      assert_equal ~cmp:feq ~printer:string_of_float (320. /. 400.) (Ppo.rays w h).(0) );
+    ( "rays: the carried block is not an obstacle" >:: fun _ ->
+      let w, h = hider_centered World.default (v 70. 100.) in
+      let w = World.with_carrying w [ { hider = h.id; block = 0 } ] in
+      (* past the block, on to the middle wall at x 190 *)
+      assert_equal ~cmp:feq ~printer:string_of_float (120. /. 400.) (Ppo.rays w h).(0) );
+    ( "rays: nothing in sight is capped at 1" >:: fun _ ->
+      let h = List.hd (World.entities ppo_world) in
+      assert_floats (Array.make 8 1.) (Ppo.rays ppo_world h) );
+    ( "ray_features of known rays" >:: fun _ ->
+      (* E NE N NW W SW S SE *)
+      assert_floats
+        [| (1. -. 5.) /. 2.; (7. -. 3.) /. 2.; 3.; 5.; 5.; (8. +. 2. -. 6. -. 4.) /. 4.; (8. +. 6. -. 2. -. 4.) /. 4.; (8. +. 4. -. 2. -. 6.) /. 4. |]
+        (Ppo.ray_features [| 1.; 2.; 3.; 4.; 5.; 6.; 7.; 8. |]) );
+    ( "observe_v3 is observe_v2 then the ray features" >:: fun _ ->
+      let w, h = hider_centered World.default (v 60. 100.) in
+      let o = Ppo.observe_v3 w h in
+      assert_equal 15 (Array.length o);
+      assert_floats (Ppo.observe_v2 w h) (Array.sub o 0 7);
+      assert_floats (Ppo.ray_features (Ppo.rays w h)) (Array.sub o 7 8);
+      assert_equal 15 (Array.length (Ppo.observation (v3_hider ()) w h)) );
+    ( "obs_signs of 15: positions, flag, then the ray signs" >:: fun _ ->
+      assert_floats
+        [| -1.; 1.; -1.; 1.; -1.; 1.; 1.; -1.; 1.; 1.; 1.; 1.; -1.; 1.; -1. |]
+        (Ppo.obs_signs (-1., 1.) 15);
+      assert_floats
+        [| 1.; -1.; 1.; -1.; 1.; -1.; 1.; 1.; -1.; 1.; 1.; 1.; 1.; -1.; -1. |]
+        (Ppo.obs_signs (1., -1.) 15) );
+    ( "observe_v3 of a mirrored world is the mirrored observation" >:: fun _ ->
+      for_all_spawns (fun seed w ->
+          List.iter
+            (fun g ->
+              let w' = mirror_world g w in
+              List.iter2
+                (fun e e' ->
+                  assert_equal ~msg:(string_of_int seed) ~cmp:float_arrays_eq ~printer:float_array_printer
+                    (Ppo.flip_obs g (Ppo.observe_v3 w e))
+                    (Ppo.observe_v3 w' e'))
+                (World.entities w) (World.entities w'))
+            Ppo.flips) );
+    ( "upgrade V2 to V3 plays and values exactly like the V2 agent" >:: fun _ ->
+      let old = v2_hider () in
+      let up = Ppo.upgrade ~target:Ppo.V3 (Random.State.make [| 9 |]) old in
+      assert_equal Ppo.V3 (Ppo.version up);
+      assert_bool "still grabs" (Ppo.grabs up);
+      assert_floats [| 1.; 1. |] (Ppo.noise up);
+      List.iter
+        (fun seed ->
+          let w = spawn seed in
+          let e = List.hd (World.entities w) in
+          assert_floats (Ppo.mean old (Ppo.observe_v2 w e)) (Ppo.mean up (Ppo.observe_v3 w e));
+          assert_equal ~cmp:feq ~printer:string_of_float
+            (Ppo.value old (Ppo.observe_v2 w e))
+            (Ppo.value up (Ppo.observe_v3 w e)))
+        (List.init 20 Fun.id) );
+    ( "upgrade V1 hunter to V3 keeps its moves and does not grab" >:: fun _ ->
+      let old = v1_agent () in
+      let up = Ppo.upgrade ~target:Ppo.V3 (Random.State.make [| 9 |]) old in
+      assert_bool "no grab" (not (Ppo.grabs up));
+      let w = spawn 3 in
+      let e = List.nth (World.entities w) 1 in
+      assert_floats (Ppo.mean old (Ppo.observe w e)) (Ppo.mean up (Ppo.observe_v3 w e)) );
+    ( "upgrade rejects a target that is not newer" >:: fun _ ->
+      let msg = Invalid_argument "Ppo.upgrade: agent is already at that version or newer" in
+      assert_raises msg (fun () -> Ppo.upgrade ~target:Ppo.V3 (Random.State.make [| 1 |]) (v3_hider ()));
+      assert_raises msg (fun () -> Ppo.upgrade ~target:Ppo.V2 (Random.State.make [| 1 |]) (v3_hider ())) );
+    ( "upgrade V1 to a grabbing V3: grab logit -2, plus hold_bonus while holding" >:: fun _ ->
+      let up = Ppo.upgrade ~grab:true ~target:Ppo.V3 (Random.State.make [| 9 |]) (v1_agent ()) in
+      assert_bool "grabs" (Ppo.grabs up);
+      let o holding = Array.init 15 (fun i -> if i = 6 then holding else 0.1 *. float i) in
+      assert_equal ~cmp:feq ~printer:string_of_float (-2.) (Ppo.mean up (o 0.)).(2);
+      assert_equal ~cmp:feq ~printer:string_of_float (-2. +. Ppo.hold_bonus) (Ppo.mean up (o 1.)).(2) );
+    ( "a V3 agent saves and loads back the same" >:: fun _ ->
+      with_temp (fun file ->
+          let ag = v3_hider () in
+          Weights.save file { seed = 1; hider = Some ag; hunter = None };
+          let back = Option.get (Weights.load file).hider in
+          assert_equal Ppo.V3 (Ppo.version back);
+          let o = Array.init 15 (fun i -> 0.05 *. float i) in
+          assert_floats (Ppo.mean ag o) (Ppo.mean back o);
+          assert_equal ~cmp:feq (Ppo.value ag o) (Ppo.value back o)) );
+    torch "V3: PyTorch losses and asymmetry match the OCaml ones" (fun b ->
+      let ag = v3_hider () in
+      let s = fixed_samples15 ag in
+      let l = Ppo.update b (Random.State.make [| 3 |]) (Ppo.learner ag) s in
+      let (p, v), (sp, sv) = Ppo.torch_losses b l s in
+      let p', v' = Ppo.losses l s and sp', sv' = Ppo.symmetry_loss l s in
+      List.iter
+        (fun (name, want, got) -> assert_equal ~msg:name ~cmp:feq ~printer:string_of_float want got)
+        [ ("policy", p', p); ("value", v', v); ("policy asym", sp', sp); ("value asym", sv', sv) ] );
+  ]
+
 let suite =
-  "hideseek" >::: [ "rules" >::: rules_tests; "vec2d" >::: vec2d_tests; "rect" >::: rect_tests; "physics" >::: physics_tests; "game" >::: game_tests;
+  "hideseek" >::: [ "pathfind" >::: pathfind_tests; "chase" >::: chase_tests; "ppo_v3" >::: ppo_v3_tests; "rules" >::: rules_tests; "vec2d" >::: vec2d_tests; "rect" >::: rect_tests; "physics" >::: physics_tests; "game" >::: game_tests;
     "shift" >::: shift_tests; "blocks" >::: block_tests; "maps" >::: map_tests;
     "block_spawn" >::: block_spawn_tests; "grab_keys" >::: grab_key_tests;
     "render_blocks" >::: render_block_tests; "widen" >::: widen_tests;

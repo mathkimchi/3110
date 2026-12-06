@@ -11,6 +11,7 @@ let seed = ref 1
 let time_limit = ref 100.
 let map = ref None
 let rules = ref Rules.current
+let chase = ref false
 
 let speclist =
   [
@@ -26,9 +27,13 @@ let speclist =
         ( List.map (fun (r : Rules.t) -> r.name) Rules.all,
           fun n -> rules := Option.get (Rules.of_name n) ),
       "  rules to play by (default current; see Rules)" );
+    ( "--chase",
+      Arg.Set chase,
+      "  play a side the model has no network for with Chase_strategy (a hunter \
+       that paths around walls) instead of the greedy AI" );
   ]
 
-let usage = "eval [--ai=FILE] [--rounds=N] [--seed=N] [--time=SECONDS] [--map=blocks|classic] [--rules=classic|rebalanced|current]"
+let usage = "eval [--ai=FILE] [--rounds=N] [--seed=N] [--time=SECONDS] [--map=blocks|classic] [--rules=classic|rebalanced|current] [--chase]"
 
 let () =
   Arg.parse speclist (fun a -> raise (Arg.Bad ("unexpected argument " ^ a))) usage;
@@ -53,9 +58,12 @@ let () =
     | Some ag ->
         Printf.printf "%s: %s network (V%d%s)\n" name
           (Option.get !ai)
-          (if Ppo.version ag = Ppo.V1 then 1 else 2)
+          (match Ppo.version ag with Ppo.V1 -> 1 | Ppo.V2 -> 2 | Ppo.V3 -> 3)
           (if Ppo.grabs ag then ", grabs" else "");
         Trainer.best_player ag
+    | None when !chase ->
+        Printf.printf "%s: chase (pathfinding)\n" name;
+        (module Chase_strategy)
     | None ->
         Printf.printf "%s: greedy\n" name;
         (module Greedy_strategy)

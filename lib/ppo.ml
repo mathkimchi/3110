@@ -68,23 +68,27 @@ let log_2pi = log (2. *. Float.pi)
 
 type agent = { policy : Mlp.t; value : Mlp.t; log_std : float array }
 
-type version = V1 | V2
+type version = V1 | V2 | V3
 
-(* how many numbers [observe] / [observe_v2] give *)
-let obs_width = function V1 -> 4 | V2 -> 7
+(* how many numbers [observe] / [observe_v2] / [observe_v3] give *)
+let obs_width = function V1 -> 4 | V2 -> 7 | V3 -> 15
 
 (* Layer widths. V1: 4 inputs (see [observe]), two hidden layers of 5, then
    2 outputs (the mean move x, y) for the policy or 1 (the expected return)
    for the value network. V2: 7 inputs (see [observe_v2]), hidden layers of
    16, and a third policy output, the grab logit, if the side can grab.
-   Wider/deeper can learn more but trains slower. [log_std] is the log of
+   V3: 15 inputs (see [observe_v3]: V2's and 8 wall sensors), hidden layers
+   of 32, since it has twice as much to make sense of. Wider/deeper can learn more but trains slower. [log_std] is the log of
    the exploration noise on the move; 0 means standard deviation 1, and it
    is learned along with the policy. *)
 let policy_sizes ~grab = function
   | V1 -> [ 4; 5; 5; 2 ]
   | V2 -> [ 7; 16; 16; (if grab then 3 else 2) ]
+  | V3 -> [ 15; 32; 32; (if grab then 3 else 2) ]
 
-let value_sizes v = [ obs_width v; 16; 16; 16; 1 ]
+let value_sizes = function
+  | (V1 | V2) as v -> [ obs_width v; 16; 16; 16; 1 ]
+  | V3 -> [ 15; 32; 32; 32; 1 ]
 
 let init_plain ~version ~grab rng =
   if version = V1 && grab then invalid_arg "Ppo.init: a V1 agent cannot grab";
@@ -97,14 +101,14 @@ let init_plain ~version ~grab rng =
 let hold_bonus = 6.
 
 (* Wires the last unit of each hidden layer into a path that is on only
-   while the holding flag (input 6) is 1: holding -> unit 1 -> unit 2 ->
-   grab logit, adding [strength] to the logit while holding and nothing
-   otherwise. Those units no longer affect the move. *)
+   while the holding flag (input 6, in V2 and V3) is 1: holding -> unit 1
+   -> unit 2 -> grab logit, adding [strength] to the logit while holding and
+   nothing otherwise. Those units no longer affect the move. *)
 let encourage_holding ?(strength = hold_bonus) ag =
   match (Mlp.sizes ag.policy, Mlp.params ag.policy) with
-  | [ 7; h1; h2; 3 ], [ w1; b1; w2; b2; w3; b3 ] ->
+  | [ n; h1; h2; 3 ], [ w1; b1; w2; b2; w3; b3 ] when n >= 7 ->
       let k1 = h1 - 1 and k2 = h2 - 1 and gain = 3. in
-      for i = 0 to 6 do
+      for i = 0 to n - 1 do
         w1.((i * h1) + k1) <- (if i = 6 then gain else 0.)
       done;
       b1.(k1) <- 0.;
@@ -120,7 +124,7 @@ let encourage_holding ?(strength = hold_bonus) ag =
       w3.((k2 * 3) + 1) <- 0.;
       w3.((k2 * 3) + 2) <- strength /. tanh (gain *. tanh gain);
       { ag with policy = Mlp.with_params ag.policy [ w1; b1; w2; b2; w3; b3 ] }
-  | _ -> invalid_arg "Ppo.encourage_holding: not a V2 agent that grabs"
+  | _ -> invalid_arg "Ppo.encourage_holding: not a V2 or V3 agent that grabs"
 
 let init ?(version = V1) ?(grab = false) rng =
   let ag = init_plain ~version ~grab rng in
@@ -129,7 +133,8 @@ let init ?(version = V1) ?(grab = false) rng =
 let noise ag = Array.map exp ag.log_std
 let reset_noise ag = { ag with log_std = [| 0.; 0. |] }
 
-let version ag = if List.hd (Mlp.sizes ag.policy) = 4 then V1 else V2
+(* [read] and [init] only make networks with 4, 7 or 15 inputs *)
+let version ag = match List.hd (Mlp.sizes ag.policy) with 4 -> V1 | 7 -> V2 | _ -> V3
 let last l = List.nth l (List.length l - 1)
 let grabs ag = last (Mlp.sizes ag.policy) = 3
 
@@ -137,11 +142,17 @@ let grabs ag = last (Mlp.sizes ag.policy) = 3
    about 0.12, so it starts out grabbing now and then *)
 let upgrade_grab_bias = -2.
 
-let upgrade ?(grab = false) rng ag =
-  if version ag <> V1 then invalid_arg "Ppo.upgrade: agent is already V2";
-  let policy = Mlp.widen rng ag.policy (policy_sizes ~grab V2) in
+let rank = function V1 -> 1 | V2 -> 2 | V3 -> 3
+
+let upgrade ?(grab = false) ?(target = V2) rng ag =
+  if rank (version ag) >= rank target then
+    invalid_arg "Ppo.upgrade: agent is already at that version or newer";
+  (* a side that grabs keeps grabbing; [grab] can only add the output *)
+  let had = grabs ag in
+  let grab = grab || had in
+  let policy = Mlp.widen rng ag.policy (policy_sizes ~grab target) in
   let policy =
-    if not grab then policy
+    if had || not grab then policy
     else
       let ps = List.rev (Mlp.params policy) in
       let b = List.hd ps in
@@ -150,8 +161,8 @@ let upgrade ?(grab = false) rng ag =
   in
   (* exploration starts over at a fresh agent's level: a trained agent's
      small noise would keep it repeating moves that suited the old map *)
-  let up = { policy; value = Mlp.widen rng ag.value (value_sizes V2); log_std = [| 0.; 0. |] } in
-  if grab then encourage_holding up else up
+  let up = { policy; value = Mlp.widen rng ag.value (value_sizes target); log_std = [| 0.; 0. |] } in
+  if grab && not had then encourage_holding up else up
 
 (* ---------- symmetry ---------- *)
 
@@ -160,9 +171,19 @@ let upgrade ?(grab = false) rng ag =
    are measured from the middle of the arena, so that is all they do. *)
 let flips = [ (-1., 1.); (1., -1.); (-1., -1.) ]
 
+(* what each of the wall sensor features of [observe_v3] is multiplied by;
+   see [ray_features] for why these are all signs *)
+let ray_signs (sx, sy) = [| sx; sy; 1.; 1.; 1.; sx; sy; sx *. sy |]
+
 (* what each observation entry is multiplied by: the first 6 entries are
-   x, y pairs, anything after them (the holding flag) does not change *)
-let obs_signs (sx, sy) n = Array.init n (fun i -> if i >= 6 then 1. else if i mod 2 = 0 then sx else sy)
+   x, y pairs, the holding flag (entry 6) does not change, and the wall
+   sensors (entries 7 to 14) follow [ray_signs] *)
+let obs_signs ((sx, sy) as g) n =
+  let rays = ray_signs g in
+  Array.init n (fun i ->
+      if i < 6 then if i mod 2 = 0 then sx else sy
+      else if i >= 7 && i - 7 < Array.length rays then rays.(i - 7)
+      else 1.)
 let flip_obs g o = Array.map2 ( *. ) (obs_signs g (Array.length o)) o
 
 (* the move mirrors, the grab (if any) does not *)
@@ -215,7 +236,68 @@ let observe_v2 w (e : Entity.t) =
   let mid = arena /. 2. in
   Array.append base [| (b.x -. mid) /. arena; (b.y -. mid) /. arena; holding |]
 
-let observation ag w e = match version ag with V1 -> observe w e | V2 -> observe_v2 w e
+(* ---------- wall sensors ---------- *)
+
+(* The 8 ray directions, E, NE, N, NW, W, SW, S, SE (unit length; y grows
+   downward, so N is -y). *)
+let ray_dirs =
+  let d = 1. /. sqrt 2. in
+  Vec2d.
+    [|
+      { x = 1.; y = 0. }; { x = d; y = -.d }; { x = 0.; y = -1. }; { x = -.d; y = -.d };
+      { x = -1.; y = 0. }; { x = -.d; y = d }; { x = 0.; y = 1. }; { x = d; y = d };
+    |]
+
+(* How far a ray from [p] in unit direction [d] goes before it enters the
+   inside of [r] (slab method): [0.] if [p] is inside [r], [infinity] if it
+   misses or only grazes an edge or corner. *)
+let ray_hit (p : Vec2d.t) (d : Vec2d.t) (r : Rect.t) =
+  let axis lo hi p d =
+    if d = 0. then if lo < p && p < hi then Some (neg_infinity, infinity) else None
+    else
+      let t1 = (lo -. p) /. d and t2 = (hi -. p) /. d in
+      Some (Float.min t1 t2, Float.max t1 t2)
+  in
+  match (axis r.pos.x (r.pos.x +. r.w) p.x d.x, axis r.pos.y (r.pos.y +. r.h) p.y d.y) with
+  | Some (ex, lx), Some (ey, ly) ->
+      let enter = Float.max ex ey and leave = Float.min lx ly in
+      if enter < leave && leave > 0. then Float.max 0. enter else infinity
+  | _ -> infinity
+
+let rays w (e : Entity.t) =
+  let held = World.held_block w e.id in
+  let obstacles = World.walls w @ List.filteri (fun i _ -> Some i <> held) (World.blocks w) in
+  let me = center e in
+  Array.map
+    (fun d ->
+      let hit = List.fold_left (fun m r -> Float.min m (ray_hit me d r)) arena obstacles in
+      hit /. arena)
+    ray_dirs
+
+(* Mirroring the map swaps rays (left-right swaps E and W, NE and NW, ...),
+   but the symmetry penalty (and python/ppo_torch.py) can only multiply each
+   input by a sign. So the network does not see the 8 rays themselves but 8
+   sums and differences of them, each of which mirroring only multiplies by
+   1, sx, sy or sx * sy ([ray_signs]). Together they still say exactly what
+   the rays do: the change is invertible. *)
+let ray_features r =
+  let e = r.(0) and ne = r.(1) and n = r.(2) and nw = r.(3) in
+  let w = r.(4) and sw = r.(5) and s = r.(6) and se = r.(7) in
+  [|
+    (e -. w) /. 2.;
+    (s -. n) /. 2.;
+    (e +. w) /. 2.;
+    (s +. n) /. 2.;
+    (ne +. nw +. se +. sw) /. 4.;
+    (se +. ne -. sw -. nw) /. 4.;
+    (se +. sw -. ne -. nw) /. 4.;
+    (se +. nw -. ne -. sw) /. 4.;
+  |]
+
+let observe_v3 w e = Array.append (observe_v2 w e) (ray_features (rays w e))
+
+let observation ag w e =
+  match version ag with V1 -> observe w e | V2 -> observe_v2 w e | V3 -> observe_v3 w e
 
 let log_prob ~mean ~log_std a =
   let total = ref 0. in
@@ -478,7 +560,7 @@ let read ic =
   let ps = Mlp.sizes policy and vs = Mlp.sizes value in
   let ok =
     match (List.hd ps, last ps) with
-    | 4, 2 | 7, 2 | 7, 3 -> List.hd vs = List.hd ps && last vs = 1
+    | 4, 2 | 7, 2 | 7, 3 | 15, 2 | 15, 3 -> List.hd vs = List.hd ps && last vs = 1
     | _ -> false
   in
   if not ok then failwith "Ppo.read: networks have the wrong input or output widths";
