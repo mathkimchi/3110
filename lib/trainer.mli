@@ -68,9 +68,11 @@ val play_ppo :
     step a PPO side moves in earns it [survival_reward] if the hider is
     still alive after it, times [1. +. shield] if the world after it is
     [shielded] ([shield] defaults to [0.]: no bonus; the hunter loses what
-    the hider gains, so the game stays zero-sum). A catch ends a side's returns at [0.]; running
-    out of time bootstraps them from that side's value of the final world
-    (see [Ppo.gae]). Is [(outcome, seconds, experience)].
+    the hider gains from survival and shielding). Each PPO side also receives
+    its own jitter penalty for repeated changes in movement direction,
+    including on the catching step. A catch ends the round with zero bootstrap
+    value; running out of time bootstraps them from that side's value of the
+    final world (see [Ppo.gae]). Is [(outcome, seconds, experience)].
     After every step, [on_step g o] (default: does nothing) is called with
     the game and outcome after that step, e.g. to draw it.
     Raises [Invalid_argument] if [w] does not have exactly one hider and one
@@ -96,6 +98,16 @@ val faster : float -> float
 val slower : float -> float
 (** [slower s] is the fastest of [speeds] below [s], or [s] if there is
     none. *)
+
+val jitter_penalty :
+  older:float array ->
+  previous:float array ->
+  current:float array ->
+  float
+(** [jitter_penalty ~older ~previous ~current] is a nonnegative
+    penalty for repeated changes in movement direction.
+    Requires: each action contains at least two coordinates. Only the first
+    two coordinates (movement direction) are used. *)
 
 (** {2 Watching rounds} *)
 
