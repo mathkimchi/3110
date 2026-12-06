@@ -18,6 +18,22 @@ dune exec bin/main.exe
 dune exec bin/main.exe -- --time=30
 ```
 
+You play the hider with W/A/S/D or the arrow keys, against a greedy hunter.
+To play against an AI trained by `train.exe` instead, give `--ai` a file saved
+with `--out`. `--play` picks your side (default hider); the AI plays the other
+side with its trained network, or greedily if the file has none for that side.
+Playing does not need PyTorch.
+
+```sh
+# you hide from the trained hunter
+dune exec bin/main.exe -- --ai=models/2026-11-27-2000-rounds-seed-42.txt
+# you hunt the trained hider
+dune exec bin/main.exe -- --ai=models/2026-11-27-2000-rounds-seed-42.txt --play=hunter
+```
+
+`models/2026-11-27-2000-rounds-seed-42.txt` is a trained hider and hunter
+saved from a 2000-round run with `--seed=42`.
+
 To run the trainer, run:
 
 ```sh
