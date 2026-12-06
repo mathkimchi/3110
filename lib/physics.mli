@@ -13,14 +13,18 @@ val shift : (Rect.t * Rect.t list) list -> Vec2d.t -> Vec2d.t
     cannot skip through a thin wall. An obstacle a rectangle already
     overlaps is ignored, so nothing can get stuck. *)
 
-val displacement : Entity.t -> ?factor:float -> Vec2d.t -> float -> Vec2d.t
-(** [displacement e ~factor dir dt] is the move [e] would make in direction
-    [dir] (any length; only its direction matters) in [dt] seconds at
-    [factor] (default [1.]) times its speed, ignoring obstacles. Is
+val displacement :
+  Entity.t -> ?throttle:bool -> ?factor:float -> Vec2d.t -> float -> Vec2d.t
+(** [displacement e ~throttle ~factor dir dt] is the move [e] would make in
+    direction [dir] in [dt] seconds at [factor] (default [1.]) times its
+    speed, ignoring obstacles. If [throttle] (the default), that is also
+    times [min 1. (length of dir)]: a [dir] of length 1 or more moves at full
+    speed, a shorter one proportionally slower; otherwise every [dir] moves
+    at full speed (the rule before 2026-12-06, see [Rules]). Is
     [Vec2d.zero] if [dir] is. *)
 
 val move : Rect.t list -> Entity.t -> Vec2d.t -> float -> Entity.t
-(** [move walls e dir dt] is [e] after moving [e.speed *. dt] units in
-    direction [dir] with [walls] as its only obstacles: [shift] with the one
+(** [move walls e dir dt] is [e] after moving [displacement e dir dt] with
+    [walls] as its only obstacles: [shift] with the one
     part [(Entity.hitbox e, walls)]. Every field except [pos] is
     unchanged. *)

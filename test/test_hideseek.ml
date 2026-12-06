@@ -71,7 +71,10 @@ let physics_tests =
     move_test "down, no walls" [] (mk 0. 0.) down ~x:0. ~y:10.;
     move_test "zero dir stays put" [] (mk 5. 5.) Vec2d.zero ~x:5. ~y:5.;
     move_test "diagonal is not faster" [] (mk 0. 0.) (v 1. 1.) ~x:diag ~y:diag;
-    move_test "long dir is normalized" [] (mk 0. 0.) (v 5. 0.) ~x:10. ~y:0.;
+    move_test "long dir is capped at full speed" [] (mk 0. 0.) (v 5. 0.) ~x:10. ~y:0.;
+    move_test "short dir moves that fraction" [] (mk 0. 0.) (v 0.25 0.) ~x:2.5 ~y:0.;
+    move_test "short diagonal moves that fraction" [] (mk 0. 0.) (v 0.3 0.4) ~x:3. ~y:4.;
+    move_test "tiny dir barely moves" [] (mk 0. 0.) (v 0. (-0.01)) ~x:0. ~y:(-0.1);
     (* partition: which side of the wall you hit; should end flush *)
     move_test "right into wall" [ wall ] (mk 85. 50.) right ~x:90. ~y:50.;
     move_test "left into wall" [ wall ] (mk 125. 50.) left ~x:120. ~y:50.;
@@ -845,9 +848,9 @@ let ppo_tests =
 
 (* ---------- Trainer PPO rounds ---------- *)
 
-let ppo_round ?(time_limit = 2.) ~hider ~hunter () =
+let ppo_round ?(time_limit = 2.) ?jitter ~hider ~hunter () =
   let ag seed = Some (Ppo.init (Random.State.make [| seed |])) in
-  Trainer.play_ppo (Random.State.make [| 0 |]) ~time_limit
+  Trainer.play_ppo ?jitter (Random.State.make [| 0 |]) ~time_limit
     ~hider:(if hider then ag 1 else None)
     ~hunter:(if hunter then ag 2 else None)
     World.default
@@ -863,6 +866,36 @@ let shield_world (hx, hy) (ux, uy) =
          | Hunter -> { e with pos = Vec2d.{ x = ux; y = uy } })
        (World.entities World.default))
 
+(* a round where the greedy hunter catches a PPO hider: the returns
+   recomputed from the rewards (survival, minus the jitter penalty if
+   [jitter]) next to the ones [play_ppo] gave, and the last of them *)
+let caught_returns ?jitter () =
+  let o, _, ex = ppo_round ~time_limit:60. ?jitter ~hider:true ~hunter:false () in
+  assert_equal ~printer:(fun o -> if o = Game.Hunters_win then "caught" else "not caught")
+    Game.Hunters_win o;
+  let n = Array.length ex.hider in
+  let g = Ppo.gamma ~dt:Trainer.dt and l = Ppo.lambda ~dt:Trainer.dt in
+  (* the catching step earns no survival, the n - 1 before it 1 - gamma
+     each; with lambda < 1 returns mix in the value network, so recompute *)
+  let rewards =
+    Array.init n (fun i ->
+        let survival = if i < n - 1 then 1. -. g else 0. in
+        let penalty =
+          match jitter with
+          | Some coef when i >= 2 ->
+              Trainer.jitter_penalty ~coef ~older:ex.hider.(i - 2).act
+                ~previous:ex.hider.(i - 1).act ~current:ex.hider.(i).act ()
+          | _ -> 0.
+        in
+        survival -. penalty)
+  in
+  let _, ret =
+    Ppo.gae ~gamma:g ~lambda:l ~rewards
+      ~values:(Array.map (fun (s : Ppo.sample) -> s.ret -. s.adv) ex.hider) ()
+  in
+  let got = Array.map (fun (s : Ppo.sample) -> s.ret) ex.hider in
+  ([| ret; got |], got.(n - 1))
+
 let check ~h ~u ~out ~input () =
   Trainer.check_files ~hider_ppo:h ~hunter_ppo:u ~out ~input
 
@@ -874,33 +907,14 @@ let trainer_ppo_tests =
         (Trainer.survival_reward Entity.Hider);
       assert_equal ~cmp:feq ~printer:string_of_float (-.r)
         (Trainer.survival_reward Entity.Hunter) );
-    ( "play_ppo caught hider: return includes jitter penalty" >:: fun _ ->
-      let o, _, ex = ppo_round ~time_limit:60. ~hider:true ~hunter:false () in
-      assert_equal ~printer:(fun o -> if o = Game.Hunters_win then "caught" else "not caught")
-        Game.Hunters_win o;
-      let n = Array.length ex.hider in
-      let g = Ppo.gamma ~dt:Trainer.dt and l = Ppo.lambda ~dt:Trainer.dt in
-      (* the catching step earns nothing, the n - 1 before it 1 - gamma each;
-         with lambda < 1 returns mix in the value network, so recompute *)
-      let rewards =
-        Array.init n (fun i ->
-            let survival = if i < n - 1 then 1. -. g else 0. in
-            let penalty =
-              if i < 2 then 0.
-              else
-                Trainer.jitter_penalty
-                  ~older:ex.hider.(i - 2).act
-                  ~previous:ex.hider.(i - 1).act
-                  ~current:ex.hider.(i).act
-            in
-            survival -. penalty)
-      in
-      let _, ret =
-        Ppo.gae ~gamma:g ~lambda:l ~rewards
-          ~values:(Array.map (fun (s : Ppo.sample) -> s.ret -. s.adv) ex.hider) ()
-      in
-      assert_floats ret (Array.map (fun (s : Ppo.sample) -> s.ret) ex.hider);
-      assert_equal ~cmp:feq ~printer:string_of_float rewards.(n - 1) ex.hider.(n - 1).ret );
+    ( "play_ppo caught hider: return is 1 - gamma^steps survived" >:: fun _ ->
+      let ret, last = caught_returns () in
+      assert_floats ret.(0) ret.(1);
+      assert_equal ~cmp:feq ~printer:string_of_float 0. last );
+    ( "play_ppo caught hider with jitter on: returns include the penalty" >:: fun _ ->
+      let ret, last = caught_returns ~jitter:Trainer.jitter_coef () in
+      assert_floats ret.(0) ret.(1);
+      assert_bool "the last step was penalized" (last <= 0.) );
     ( "play_ppo time-out: last return bootstraps from the value" >:: fun _ ->
       let o, _, ex = ppo_round ~time_limit:0.5 ~hider:true ~hunter:false () in
       assert_equal Game.Hiders_win o;
@@ -1055,7 +1069,7 @@ let jitter_tests =
   let left = [| -1.; 0. |] in
   let up = [| 0.; -1. |] in
   let penalty older previous current =
-    Trainer.jitter_penalty ~older ~previous ~current
+    Trainer.jitter_penalty ~older ~previous ~current ()
   in
   let maximum = 0.05 *. (1. -. Ppo.gamma ~dt:Trainer.dt) in
   [
@@ -1621,8 +1635,53 @@ let trainer_v2_tests =
       Array.iter (fun (s : Ppo.sample) -> assert_equal 4 (Array.length s.obs)) ex.hider );
   ]
 
+(* ---------- Rules ---------- *)
+
+let rules_tests =
+  (* one step of a lone speed-600 hider (10 units a step at full speed)
+     doing [dir], grabbing if [grab], under [rules] *)
+  let step_under ?(grab = false) ?(bs = []) rules dir =
+    let w = with_blocks bs (World.init ~walls:[] ~entities:[ mk 0. 0. ]) in
+    let g = Game.init ~rules ~time_limit:long w [ doing ~grab dir ] in
+    nth_entity (Game.world (fst (Game.step g dt))) 0
+  in
+  [
+    ( "of_name finds every rule set by name" >:: fun _ ->
+      List.iter
+        (fun (r : Rules.t) -> assert_equal (Some r) (Rules.of_name r.name))
+        Rules.all;
+      assert_equal None (Rules.of_name "nope") );
+    ( "current is the default speeds and carry factor" >:: fun _ ->
+      assert_equal ~cmp:feq Game.carry_factor Rules.current.carry_factor;
+      List.iter
+        (fun (e : Entity.t) ->
+          assert_equal ~cmp:feq ~printer:string_of_float
+            (match e.role with Hider -> Rules.current.hider_speed | Hunter -> Rules.current.hunter_speed)
+            e.speed)
+        (World.entities World.default) );
+    ( "apply sets speeds by role and nothing else" >:: fun _ ->
+      let w = Rules.apply Rules.classic World.default in
+      List.iter2
+        (fun (a : Entity.t) (b : Entity.t) ->
+          assert_equal { a with speed = b.speed } b;
+          assert_equal ~cmp:feq
+            (match a.role with Hider -> 120. | Hunter -> 90.)
+            b.speed)
+        (World.entities World.default) (World.entities w);
+      assert_equal (World.blocks World.default) (World.blocks w) );
+    ( "throttle: a short move is slower" >:: fun _ ->
+      assert_pos ~x:2.5 ~y:0. (step_under Rules.current (v 0.25 0.)) );
+    ( "no throttle: a short move is full speed" >:: fun _ ->
+      assert_pos ~x:10. ~y:0. (step_under Rules.classic (v 0.25 0.));
+      assert_pos ~x:10. ~y:0. (step_under Rules.rebalanced (v 0.25 0.)) );
+    ( "carrying uses the rules' carry factor" >:: fun _ ->
+      let carry rules = step_under ~grab:true ~bs:[ r 12. 0. 10. 10. ] rules right in
+      assert_pos ~x:6. ~y:0. (carry Rules.classic);
+      assert_pos ~x:8.5 ~y:0. (carry Rules.current) );
+  ]
+
 let suite =
-  "hideseek" >::: [ "vec2d" >::: vec2d_tests; "rect" >::: rect_tests; "physics" >::: physics_tests; "game" >::: game_tests;
+  "hideseek" >::: [ "rules" >::: rules_tests; "vec2d" >::: vec2d_tests; "rect" >::: rect_tests; "physics" >::: physics_tests; "game" >::: game_tests;
     "shift" >::: shift_tests; "blocks" >::: block_tests; "maps" >::: map_tests;
     "block_spawn" >::: block_spawn_tests; "grab_keys" >::: grab_key_tests;
     "render_blocks" >::: render_block_tests; "widen" >::: widen_tests;

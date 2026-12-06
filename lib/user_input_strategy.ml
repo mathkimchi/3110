@@ -10,7 +10,8 @@ let key_directions =
       (Up, up); (Left, left); (Down, down); (Right, right);
     ]
 
-(* summing lets diagonals combine; Physics.move normalizes, so they aren't faster *)
+(* summing lets diagonals combine; Physics caps speed at a length of 1, so
+   they aren't faster *)
 let direction_of_keys down =
   List.fold_left
     (fun acc (key, dir) -> if down key then Vec2d.add acc dir else acc)
