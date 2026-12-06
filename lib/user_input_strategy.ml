@@ -16,4 +16,7 @@ let direction_of_keys down =
     (fun acc (key, dir) -> if down key then Vec2d.add acc dir else acc)
     Vec2d.zero key_directions
 
-let decide _ _ = direction_of_keys Raylib.is_key_down
+let grab_of_keys down = down Raylib.Key.Space
+
+let decide _ _ =
+  Strategy.{ dir = direction_of_keys Raylib.is_key_down; grab = grab_of_keys Raylib.is_key_down }

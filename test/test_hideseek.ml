@@ -102,13 +102,13 @@ let first_hider w = List.hd (World.hiders w)
 
 (* a test-only strategy: every hunter always walks left *)
 module Left : Strategy.S = struct
-  let decide _ _ = left
+  let decide _ _ = Strategy.move left
 end
 
 (* a test-only strategy that always heads in [dir] *)
 let toward dir : (module Strategy.S) =
   (module struct
-    let decide _ _ = dir
+    let decide _ _ = Strategy.move dir
   end)
 
 (* one step where every hider heads in [dir] and every hunter uses [strat] *)
@@ -215,7 +215,7 @@ let game_tests =
         (module struct
           let decide w (e : Entity.t) =
             let h = List.hd (World.hiders w) in
-            Vec2d.add h.pos (Vec2d.scale (-1.) e.pos)
+            Strategy.move (Vec2d.add h.pos (Vec2d.scale (-1.) e.pos))
         end)
       in
       let u = mk ~id:1 ~role:Entity.Hunter 0. 0. in
@@ -327,7 +327,8 @@ let strategy_tests =
   [
     ( "Stay never moves" >:: fun _ ->
       let w = World.default in
-      let dir = Strategy.Stay.decide w (List.hd (World.hunters w)) in
+      let { Strategy.dir; grab } = Strategy.Stay.decide w (List.hd (World.hunters w)) in
+      assert_bool "no grab" (not grab);
       assert_equal ~cmp:feq ~printer:string_of_float ~msg:"x" 0. dir.x;
       assert_equal ~cmp:feq ~printer:string_of_float ~msg:"y" 0. dir.y );
   ]
@@ -447,7 +448,9 @@ let assert_dir ~x ~y d =
 let greedy_test name entities ~x ~y =
   name >:: fun _ ->
   let w = World.init ~walls:[] ~entities in
-  assert_dir ~x ~y (Greedy_strategy.decide w (List.hd entities))
+  let a = Greedy_strategy.decide w (List.hd entities) in
+  assert_bool "greedy never grabs" (not a.grab);
+  assert_dir ~x ~y a.dir
 
 let hunter_at ?(id = 1) ?size x y = mk ~id ~role:Entity.Hunter ?size x y
 let hider_at ?(id = 0) ?size x y = mk ~id ?size x y
@@ -1036,6 +1039,189 @@ let shift_tests =
       assert_vec ~x:6. ~y:0. (Physics.displacement (mk 0. 0.) ~factor:0.6 right dt) );
   ]
 
+(* ---------- Blocks in Game.step ---------- *)
+
+(* a test-only strategy: move in [dir], grabbing if [grab] *)
+let doing ?(grab = false) dir : (module Strategy.S) =
+  (module struct
+    let decide _ _ = Strategy.{ dir; grab }
+  end)
+
+let with_blocks bs w = World.with_blocks w bs
+
+(* [play w strats n] is [w] after [n] steps with [strats] *)
+let play w strats n =
+  let rec go g n = if n = 0 then g else go (fst (Game.step g dt)) (n - 1) in
+  Game.world (go (Game.init ~time_limit:long w strats) n)
+
+let block_x w i = (List.nth (World.blocks w) i).pos.x
+let nth_entity w k = List.nth (World.entities w) k
+let stay = (module Strategy.Stay : Strategy.S)
+
+let block_tests =
+  let lone ?(hunters = []) hider bs = with_blocks bs (World.init ~walls:[] ~entities:(hider :: hunters)) in
+  let far_hunter = mk ~id:1 ~role:Entity.Hunter 300. 300. in
+  [
+    ( "grab a block within reach" >:: fun _ ->
+      let w = play (lone (mk 0. 0.) [ r 12. 0. 10. 10. ]) [ doing ~grab:true Vec2d.zero ] 1 in
+      assert_equal (Some 0) (World.held_block w 0) );
+    ( "a block out of reach is not grabbed" >:: fun _ ->
+      let w = play (lone (mk 0. 0.) [ r 20. 0. 10. 10. ]) [ doing ~grab:true Vec2d.zero ] 1 in
+      assert_equal None (World.held_block w 0) );
+    ( "the closest block in reach is grabbed" >:: fun _ ->
+      let bs = [ r 13. 0. 10. 10.; r 0. 11. 10. 10. ] in
+      let w = play (lone (mk 0. 0.) bs) [ doing ~grab:true Vec2d.zero ] 1 in
+      assert_equal (Some 1) (World.held_block w 0) );
+    ( "the carried block moves with the hider at carry speed" >:: fun _ ->
+      let w = play (lone (mk 0. 0.) [ r 12. 0. 10. 10. ]) [ doing ~grab:true right ] 1 in
+      assert_pos ~x:(10. *. Game.carry_factor) ~y:0. (nth_entity w 0);
+      assert_equal ~cmp:feq ~printer:string_of_float (12. +. (10. *. Game.carry_factor)) (block_x w 0) );
+    ( "letting go drops the block, which blocks the hider again" >:: fun _ ->
+      let w = play (lone (mk 0. 0.) [ r 12. 0. 10. 10. ]) [ doing ~grab:true right ] 1 in
+      let w = play w [ doing right ] 1 in
+      assert_equal None (World.held_block w 0);
+      assert_equal ~cmp:feq ~printer:string_of_float 18. (block_x w 0);
+      assert_pos ~x:8. ~y:0. (nth_entity w 0) );
+    ( "a carried block stops the hider at a wall" >:: fun _ ->
+      let w = World.init ~walls:[ r 40. (-50.) 20. 100. ] ~entities:[ mk 0. 0. ] in
+      let w = play (with_blocks [ r 12. 0. 10. 10. ] w) [ doing ~grab:true right ] 5 in
+      assert_equal ~cmp:feq ~printer:string_of_float 30. (block_x w 0);
+      assert_pos ~x:18. ~y:0. (nth_entity w 0) );
+    ( "a carried block cannot be pushed into a hunter" >:: fun _ ->
+      let hunter = mk ~id:1 ~role:Entity.Hunter 25. 0. in
+      let w = play (lone ~hunters:[ hunter ] (mk 0. 0.) [ r 12. 0. 10. 10. ]) [ doing ~grab:true right; stay ] 1 in
+      assert_equal ~cmp:feq ~printer:string_of_float 15. (block_x w 0);
+      assert_pos ~x:3. ~y:0. (nth_entity w 0) );
+    ( "a hunter is stopped by a carried block, and touching it does not kill" >:: fun _ ->
+      let hunter = mk ~id:1 ~role:Entity.Hunter 30. 0. in
+      let w0 = lone ~hunters:[ hunter ] (mk 0. 0.) [ r 12. 0. 10. 10. ] in
+      let g = Game.init ~time_limit:long w0 [ doing ~grab:true Vec2d.zero; (module Left) ] in
+      let g, o = Game.step g dt in
+      let g, o2 = Game.step g dt in
+      let w = Game.world g in
+      assert_pos ~x:22. ~y:0. (nth_entity w 1);
+      assert_bool "hider alive" (nth_entity w 0).alive;
+      assert_outcome Game.Ongoing o;
+      assert_outcome Game.Ongoing o2 );
+    ( "a free block stops a hunter too" >:: fun _ ->
+      let hunter = mk ~id:1 ~role:Entity.Hunter 30. 0. in
+      let w = play (lone ~hunters:[ hunter ] (mk 0. 100.) [ r 12. 0. 10. 10. ]) [ stay; (module Left) ] 1 in
+      assert_pos ~x:22. ~y:0. (nth_entity w 1) );
+    ( "hunters cannot grab" >:: fun _ ->
+      let h = mk ~id:1 ~role:Entity.Hunter 0. 0. and hider = mk ~id:0 300. 300. in
+      let w = with_blocks [ r 12. 0. 10. 10. ] (World.init ~walls:[] ~entities:[ hider; h ]) in
+      let w = play w [ stay; doing ~grab:true Vec2d.zero ] 1 in
+      assert_equal [] (World.carrying w) );
+    ( "two hiders reach for one block: the first in order gets it" >:: fun _ ->
+      let w =
+        with_blocks [ r 12. 0. 10. 10. ]
+          (World.init ~walls:[] ~entities:[ mk ~id:0 0. 0.; mk ~id:2 24. 0.; far_hunter ])
+      in
+      let w = play w [ doing ~grab:true Vec2d.zero; doing ~grab:true Vec2d.zero; stay ] 1 in
+      assert_equal (Some 0) (World.carrier w 0);
+      assert_equal None (World.held_block w 2) );
+    ( "a caught hider drops its block" >:: fun _ ->
+      let hunter = mk ~id:1 ~role:Entity.Hunter 0. 5. in
+      let w = lone ~hunters:[ hunter ] (mk 0. 0.) [ r 12. 0. 10. 10. ] in
+      let g = Game.init ~time_limit:long w [ doing ~grab:true Vec2d.zero; stay ] in
+      let g, o = Game.step g dt in
+      assert_outcome Game.Hunters_win o;
+      assert_equal [] (World.carrying (Game.world g)) );
+    ( "holding on keeps the same block" >:: fun _ ->
+      let bs = [ r 12. 0. 10. 10.; r (-12.) 0. 10. 10. ] in
+      let w = play (lone (mk 0. 0.) bs) [ doing ~grab:true right ] 3 in
+      assert_equal (Some 0) (World.held_block w 0) );
+  ]
+
+(* ---------- Maps ---------- *)
+
+let mirror_x (b : Rect.t) = r (400. -. b.pos.x -. b.w) b.pos.y b.w b.h
+let mirror_y (b : Rect.t) = r b.pos.x (400. -. b.pos.y -. b.h) b.w b.h
+let same_rects a b = List.sort compare a = List.sort compare b
+
+let map_tests =
+  [
+    ( "classic has no blocks and the old five walls" >:: fun _ ->
+      assert_equal [] (World.blocks World.classic);
+      assert_equal 5 (List.length (World.walls World.classic)) );
+    ( "default has four 30x30 blocks, one per quadrant" >:: fun _ ->
+      let bs = World.blocks World.default in
+      assert_equal 4 (List.length bs);
+      List.iter (fun (b : Rect.t) -> assert_bool "30x30" (b.w = 30. && b.h = 30.)) bs;
+      let quadrant (b : Rect.t) = let c = Rect.center b in (c.x < 200., c.y < 200.) in
+      assert_equal 4 (List.length (List.sort_uniq compare (List.map quadrant bs))) );
+    ( "default is mirror-symmetric" >:: fun _ ->
+      let walls = World.walls World.default and bs = World.blocks World.default in
+      assert_bool "walls left-right" (same_rects walls (List.map mirror_x walls));
+      assert_bool "walls top-bottom" (same_rects walls (List.map mirror_y walls));
+      assert_bool "blocks left-right" (same_rects bs (List.map mirror_x bs));
+      assert_bool "blocks top-bottom" (same_rects bs (List.map mirror_y bs)) );
+    ( "default: blocks touch no wall, no player, no other block" >:: fun _ ->
+      let bs = World.blocks World.default in
+      List.iteri
+        (fun i b ->
+          List.iter (fun w -> assert_bool "wall" (not (Rect.overlaps w b))) (World.walls World.default);
+          List.iter
+            (fun e -> assert_bool "player" (not (Rect.overlaps (Entity.hitbox e) b)))
+            (World.entities World.default);
+          List.iteri (fun j c -> if i <> j then assert_bool "block" (not (Rect.overlaps b c))) bs)
+        bs );
+    ( "default: the middle is open" >:: fun _ ->
+      let mid = r 190. 190. 20. 20. in
+      assert_bool "open" (List.for_all (fun w -> not (Rect.overlaps w mid)) (World.walls World.default)) );
+    ( "nobody carries anything at the start" >:: fun _ ->
+      assert_equal [] (World.carrying World.default) );
+    ( "with_carrying rejects a missing block" >:: fun _ ->
+      assert_raises (Invalid_argument "World.with_carrying: no such block") (fun () ->
+          World.with_carrying World.default [ { hider = 0; block = 4 } ]) );
+    ( "with_blocks clears carrying" >:: fun _ ->
+      let w = World.with_carrying World.default [ { hider = 0; block = 1 } ] in
+      assert_equal [] (World.carrying (World.with_blocks w (World.blocks w))) );
+    ( "default world plays without errors for a while" >:: fun _ ->
+      let g = Game.init ~time_limit:5. World.default [ (module Greedy_strategy); (module Greedy_strategy) ] in
+      let o, _ = Trainer.play g in
+      assert_bool "finished" (o <> Game.Ongoing) );
+  ]
+
+let block_spawn_tests =
+  [
+    ( "nobody spawns in a block" >:: fun _ ->
+      for_all_spawns (fun seed w ->
+          List.iter
+            (fun e ->
+              List.iter
+                (fun b ->
+                  assert_bool (Printf.sprintf "seed %d" seed) (not (Rect.overlaps b (Entity.hitbox e))))
+                (World.blocks w))
+            (World.entities w)) );
+    ( "keeps the blocks" >:: fun _ ->
+      assert_equal (World.blocks World.default) (World.blocks (spawn 3)) );
+    ( "clears carrying" >:: fun _ ->
+      let w = World.with_carrying World.default [ { hider = 0; block = 0 } ] in
+      let w = Spawn.randomize (Random.State.make [| 1 |]) w in
+      assert_equal [] (World.carrying w) );
+  ]
+
+let grab_key_tests =
+  [
+    ( "Space grabs" >:: fun _ ->
+      assert_bool "grab" (User_input_strategy.grab_of_keys (fun k -> k = Raylib.Key.Space)) );
+    ( "other keys do not grab" >:: fun _ ->
+      assert_bool "no grab"
+        (not (User_input_strategy.grab_of_keys (fun k -> List.mem k Raylib.Key.[ W; E; G ]))) );
+  ]
+
+let render_block_tests =
+  [
+    ( "render says who carries which block" >:: fun _ ->
+      let w = with_blocks [ r 50. 50. 10. 10.; r 20. 0. 10. 10. ] (World.init ~walls:[] ~entities:[ mk 1. 2. ]) in
+      let w = World.with_carrying w [ { hider = 0; block = 1 } ] in
+      let g = Game.init ~time_limit:5. w [ stay ] in
+      assert_equal ~printer:Fun.id
+        "Hider 0: (1.0, 2.0) carrying block 1\nTime left: 5.0\nStatus: Ongoing"
+        (Display.render g Game.Ongoing) );
+  ]
+
 (* ---------- Mlp.widen ---------- *)
 
 let widen_tests =
@@ -1060,7 +1246,11 @@ let widen_tests =
   ]
 
 let suite =
-  "hideseek" >::: [ "vec2d" >::: vec2d_tests; "rect" >::: rect_tests; "physics" >::: physics_tests; "game" >::: game_tests; "shift" >::: shift_tests; "widen" >::: widen_tests;
+  "hideseek" >::: [ "vec2d" >::: vec2d_tests; "rect" >::: rect_tests; "physics" >::: physics_tests; "game" >::: game_tests;
+    "shift" >::: shift_tests; "blocks" >::: block_tests; "maps" >::: map_tests;
+    "block_spawn" >::: block_spawn_tests; "grab_keys" >::: grab_key_tests;
+    "render_blocks" >::: render_block_tests; "widen" >::: widen_tests;
+   
     "timer" >::: timer_tests; "display" >::: display_tests;
     "world" >::: world_tests; "strategy" >::: strategy_tests;
     "spawn" >::: spawn_tests; "trainer" >::: trainer_tests;

@@ -62,7 +62,7 @@ let recorder rng ag log : (module Strategy.S) =
       let act, logp = Ppo.act rng ag obs in
       log.steps <- { obs; act; logp; value = Ppo.value ag obs; reward = 0. } :: log.steps;
       log.count <- log.count + 1;
-      Vec2d.{ x = act.(0); y = act.(1) }
+      Strategy.move Vec2d.{ x = act.(0); y = act.(1) }
   end)
 
 let samples ~bootstrap log =

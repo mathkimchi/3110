@@ -2,12 +2,18 @@
     controllers (AIs or the keyboard, see [User_input_strategy]) can be
     swapped in without changing [Game]. *)
 
+type action = { dir : Vec2d.t; grab : bool }
+(** What an entity wants to do this step: move in direction [dir] (any
+    length; [Physics] normalizes it) and, if [grab], hold on to a block (see
+    [Game.step]). Only hiders can grab; [Game] ignores [grab] for hunters. *)
+
+val move : Vec2d.t -> action
+(** [move dir] is [{ dir; grab = false }]. *)
+
 module type S = sig
-  val decide : World.t -> Entity.t -> Vec2d.t
-  (** [decide w e] is the direction entity [e] wants to move in world [w].
-      The direction may have any length;
-      [Physics.move] normalizes it. *)
+  val decide : World.t -> Entity.t -> action
+  (** [decide w e] is what entity [e] wants to do in world [w]. *)
 end
 
 module Stay : S
-(** Never moves. Placeholder.*)
+(** Never moves and never grabs. Placeholder. *)

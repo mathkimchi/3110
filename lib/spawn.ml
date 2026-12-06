@@ -14,10 +14,10 @@ let bounds walls =
 let center e = Rect.center (Entity.hitbox e)
 
 (* [e] at a random spot that fits; [placed] are the entities already placed *)
-let place rng ~min_gap walls (x0, y0, x1, y1) placed (e : Entity.t) =
+let place rng ~min_gap obstacles (x0, y0, x1, y1) placed (e : Entity.t) =
   let fits (c : Entity.t) =
     let box = Entity.hitbox c in
-    List.for_all (fun w -> not (Rect.overlaps w box)) walls
+    List.for_all (fun w -> not (Rect.overlaps w box)) obstacles
     && List.for_all
          (fun p ->
            (not (Rect.overlaps (Entity.hitbox p) box))
@@ -37,9 +37,10 @@ let place rng ~min_gap walls (x0, y0, x1, y1) placed (e : Entity.t) =
 let randomize ?(min_gap = 100.) rng w =
   let walls = World.walls w in
   let box = bounds walls in
+  let obstacles = walls @ World.blocks w in
   let placed =
     List.fold_left
-      (fun placed e -> place rng ~min_gap walls box placed e :: placed)
+      (fun placed e -> place rng ~min_gap obstacles box placed e :: placed)
       [] (World.entities w)
   in
-  World.with_entities w (List.rev placed)
+  World.with_carrying (World.with_entities w (List.rev placed)) []
