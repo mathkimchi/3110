@@ -1635,6 +1635,30 @@ let trainer_v2_tests =
       Array.iter (fun (s : Ppo.sample) -> assert_equal 4 (Array.length s.obs)) ex.hider );
   ]
 
+(* [Menu.classic]: Classic and Blocks always win; Auto plays a model from
+   before blocks (V1) on the classic map and anything else on blocks *)
+let menu_tests =
+  let choices map = Menu.{ play_hunter = false; ai = None; map; time = 20. } in
+  let v1 = Some (Weights.load "../models/2026-11-27-2000-rounds-seed-42.txt") in
+  let v2 =
+    let ag = Ppo.init ~version:Ppo.V2 (Random.State.make [| 0 |]) in
+    Some Weights.{ seed = 0; hider = Some ag; hunter = None }
+  in
+  [
+    ( "Classic is classic, even for a V2 model" >:: fun _ ->
+      assert_bool "greedy" (Menu.classic (choices Classic) None);
+      assert_bool "v2" (Menu.classic (choices Classic) v2) );
+    ( "Blocks is blocks, even for a V1 model" >:: fun _ ->
+      assert_bool "greedy" (not (Menu.classic (choices Blocks) None));
+      assert_bool "v1" (not (Menu.classic (choices Blocks) v1)) );
+    ( "Auto with greedy is blocks" >:: fun _ ->
+      assert_bool "blocks" (not (Menu.classic (choices Auto) None)) );
+    ( "Auto with a V1 model is classic" >:: fun _ ->
+      assert_bool "classic" (Menu.classic (choices Auto) v1) );
+    ( "Auto with a V2 model is blocks" >:: fun _ ->
+      assert_bool "blocks" (not (Menu.classic (choices Auto) v2)) );
+  ]
+
 (* ---------- Rules ---------- *)
 
 let rules_tests =
@@ -1694,6 +1718,6 @@ let suite =
     "mlp" >::: mlp_tests; "ppo" >::: ppo_tests;
     "trainer_ppo" >::: trainer_ppo_tests;
     "weights" >::: weights_tests; "speed" >::: speed_tests;
-    "jitter" >::: jitter_tests ]
+    "jitter" >::: jitter_tests; "menu" >::: menu_tests ]
 
 let () = run_test_tt_main suite
