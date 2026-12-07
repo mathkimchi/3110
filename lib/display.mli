@@ -7,15 +7,15 @@ val render : Game.t -> Game.outcome -> string
     line. *)
 
 type sprites
-(** The camel, cactus, block and overlay pictures.
-    AF: each has either a loaded picture or none; a side or block with no
-    picture is drawn as a colored square.
+(** The camel, cactus, movable wall, immovable wall and overlay pictures.
+    AF: each picture is either loaded or absent. Missing entity and wall
+    pictures are replaced by colored rectangles.
     RI: every picture was loaded after the window opened. *)
 
 val load_sprites : unit -> sprites
 (** [load_sprites ()] loads [assets/camel.png], [assets/cactus.png],
-    [assets/overlay.png] and [assets/block.png],
-    skipping any file that does not exist.
+    [assets/overlay.png], [assets/movable_wall.png], and
+    [assets/immovable_wall.png], skipping any file that does not exist.
     Requires: the Raylib window is open. *)
 
 val unload_sprites : sprites -> unit
@@ -23,13 +23,11 @@ val unload_sprites : sprites -> unit
     Requires: the Raylib window is still open. *)
 
 val draw : ?extra:(unit -> unit) -> sprites -> Game.t -> Game.outcome -> unit
-(** [draw s g o] draws one frame showing [g]: the walls in brown, the blocks as
-    the block picture (or sand squares, outlined in green while carried), the camel
-    and cactus as their pictures from [s] (or red and green squares if a
-    picture is missing), with the text of [render g o] on top. Then
-    [extra ()] (default: does nothing) draws more in the same frame, in
-    canvas pixels: the 1324 by 1080 pixels of [assets/overlay.png], scaled to
-    fit the window.
+(** [draw s g o] draws one frame showing [g], including the immovable walls,
+    movable walls, entities, and game statistics. Interior walls use repeated
+    immovable wall art, while movable walls use cactus artwork and show a green
+    line when being carried. Missing world assets use colored rectangles.
+    [extra ()] draws additional content in canvas coordinates.
     Requires: the Raylib window is open. *)
 
 val to_canvas : Raylib.Vector2.t -> Raylib.Vector2.t
