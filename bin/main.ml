@@ -2,27 +2,29 @@ open Hideseek
 
 let ink = Raylib.Color.create 0 0 128 255 (* navy, like the overlay text *)
 
-(* [draw_hud opponent ()] writes "M menu" in the empty pill at the right of
-   the top bar, and [opponent] under the time and status in the STATS panel,
-   in canvas pixels *)
-let draw_hud opponent () =
-  let label = "M menu" in
-  let w = Raylib.measure_text label 20 in
-  Raylib.draw_text label (1220 - (w / 2)) 62 20 ink;
-  Raylib.draw_text "Opponent:" 64 316 24 ink;
-  Raylib.draw_text opponent 64 350 20 ink
+(* [draw_centered s st str cx cy] writes [str] in style [st] centered on
+   canvas pixel ([cx], [cy]) *)
+let draw_centered s st str cx cy =
+  let w, h = Display.measure_text s st str in
+  Display.draw_text s st str (cx -. (w /. 2.)) (cy -. (h /. 2.)) ink
 
-(* [draw_paused ()] writes "Paused" in the middle of the game box *)
-let draw_paused () =
-  let label = "Paused" in
-  let w = Raylib.measure_text label 60 in
-  Raylib.draw_text label (868 - (w / 2)) 522 60 ink
+(* [draw_hud s opponent] writes [opponent] under the time and status in
+   the STATS panel, in canvas pixels, in the fonts of [s]. ("M menu" is part
+   of the overlay picture.) *)
+let draw_hud s opponent =
+  Display.draw_text s Display.Body "Opponent:" 64. 316. ink;
+  Display.draw_text s Display.Small opponent 64. 350. ink
 
-(* one iteration per frame; once the game is over the world stops changing,
-   and while [paused] (P) or [help] (H) shows it does not move. [start] is
-   the game as it began, which R goes back to. [true] if M asked for the
-   menu, [false] if the window was closed. [hud] draws on top *)
-let rec loop ?(help = false) sprites hud start g outcome paused =
+(* [draw_paused s] writes "Paused" in the middle of the game box *)
+let draw_paused s = draw_centered s Display.Title "Paused" 868. 552.
+
+(* one iteration per frame; once the game is over the world stops changing
+   and the end popup shows, and while [paused] (P) or [help] (H) shows it
+   does not move. [start] is the game as it began, which R (or play again)
+   goes back to. [true] if M (or menu) asked for the menu, [false] if the
+   window was closed (or quit clicked). [round] is what the STATS panel and
+   the end popup say about the round *)
+let rec loop ?(help = false) sprites (round : Over.round) start g outcome paused =
   if Raylib.window_should_close () then false
   else begin
     let g, outcome =
@@ -31,8 +33,10 @@ let rec loop ?(help = false) sprites hud start g outcome paused =
       else (g, outcome)
     in
     let extra () =
-      hud ();
-      if help then Menu.draw_help () else if paused then draw_paused ()
+      draw_hud sprites round.opponent;
+      if help then Menu.draw_help sprites
+      else if outcome <> Game.Ongoing then Over.draw sprites round g outcome
+      else if paused then draw_paused sprites
     in
     Display.draw ~extra sprites g outcome;
     (* Raylib reads the keyboard while drawing; the strategies only remember
@@ -40,13 +44,19 @@ let rec loop ?(help = false) sprites hud start g outcome paused =
        [start] is a fresh round *)
     if Raylib.is_key_pressed Raylib.Key.M then true
     else if Raylib.is_key_pressed Raylib.Key.R then
-      loop sprites hud start start Game.Ongoing false
+      loop sprites round start start Game.Ongoing false
     else if Raylib.is_key_pressed Raylib.Key.H then
-      loop ~help:(not help) sprites hud start g outcome paused
-    else if help then loop ~help sprites hud start g outcome paused
+      loop ~help:(not help) sprites round start g outcome paused
+    else if help then loop ~help sprites round start g outcome paused
+    else if outcome <> Game.Ongoing then
+      match Over.clicked () with
+      | Some Over.Play_again -> loop sprites round start start Game.Ongoing false
+      | Some Over.Menu -> true
+      | Some Over.Quit -> false
+      | None -> loop sprites round start g outcome paused
     else
       let paused = paused <> Raylib.is_key_pressed Raylib.Key.P in
-      loop sprites hud start g outcome paused
+      loop sprites round start g outcome paused
   end
 
 (* the menu's starting selections, which the flags change *)
@@ -144,7 +154,16 @@ let rec session sprites c =
         | None -> "Greedy"
         | Some f -> Filename.remove_extension (Filename.basename f)
       in
-      if loop sprites (draw_hud name) g g Game.Ongoing false then session sprites c
+      let round =
+        Over.
+          {
+            play_hunter = c.play_hunter;
+            opponent = name;
+            classic = Menu.classic c model;
+            time_limit = c.time;
+          }
+      in
+      if loop sprites round g g Game.Ongoing false then session sprites c
 
 let () =
   Arg.parse speclist
@@ -158,6 +177,6 @@ let () =
   (* Raylib quits on Esc by default; Q matches the old terminal prototype *)
   Raylib.set_exit_key Raylib.Key.Q;
   let sprites = Display.load_sprites () in (*load png images*)
-  session sprites !start;
+  if Start.run sprites then session sprites !start;
   Display.unload_sprites sprites; (*asset images*)
   Raylib.close_window ()

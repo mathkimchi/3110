@@ -39,11 +39,107 @@ let color_of_role = function
   | Entity.Hunter -> camel_color
   | Entity.Hider -> cactus_color
 
+type text_style =
+  | Title
+  | Headline
+  | Subhead
+  | Number
+  | Label
+  | Key
+  | Body
+  | Small
+  | Stat
+
+let all_styles = [ Title; Headline; Subhead; Number; Label; Key; Body; Small; Stat ]
+
+(* a text style as Figma gives it: its font file in assets/fonts (without
+   .ttf), its size, its line height (times the size) and the space between
+   letters, in canvas pixels *)
+type style_spec = {
+  file : string;
+  size : float;
+  line_height : float;
+  spacing : float;
+}
+
+(* [spec st] is style [st] from the Type section of the Figma design system *)
+let spec = function
+  | Title -> { file = "Fredoka-Bold"; size = 60.; line_height = 1.05; spacing = 0. }
+  | Headline -> { file = "Fredoka-SemiBold"; size = 42.; line_height = 1.1; spacing = 0. }
+  | Subhead -> { file = "Fredoka-SemiBold"; size = 30.; line_height = 1.15; spacing = 0. }
+  | Number -> { file = "Baloo2-ExtraBold"; size = 48.; line_height = 1.; spacing = 0. }
+  (* Figma says letter spacing 4: that is 4% of the size, 0.84 pixels *)
+  | Label -> { file = "Baloo2-Bold"; size = 21.; line_height = 1.2; spacing = 0.84 }
+  | Key -> { file = "Baloo2-ExtraBold"; size = 24.; line_height = 1.; spacing = 0. }
+  | Body -> { file = "Nunito-Bold"; size = 24.; line_height = 1.3; spacing = 0. }
+  | Small -> { file = "Nunito-SemiBold"; size = 18.; line_height = 1.3; spacing = 0. }
+  (* not in the design system: the values in the win and lose popups' stat
+     chips. Figma's "auto" line height for Baloo 2 is 1.602 *)
+  | Stat -> { file = "Baloo2-ExtraBold"; size = 22.; line_height = 1.602; spacing = 0. }
+
+(* [raylib_scale file] is how many times bigger Raylib's font size is than
+   Figma's for the same letters in [file]. Figma's size is the font's em;
+   Raylib's spans the font's whole height, from its ascent to its descent
+   (read from each file's hhea and head tables). *)
+let raylib_scale = function
+  | "Fredoka-Bold" | "Fredoka-SemiBold" -> 1.210
+  | "Baloo2-Bold" | "Baloo2-ExtraBold" -> 1.602
+  | _ -> 1.364 (* Nunito-Bold, Nunito-SemiBold *)
+
+(* [raylib_size st] is the size to load and draw style [st] at in Raylib *)
+let raylib_size st =
+  let sp = spec st in
+  Float.round (sp.size *. raylib_scale sp.file)
+
+type popup =
+  | Start
+  | Help
+  | Paused
+  | Choose_side_cactus
+  | Choose_side_camel
+  | Game_setup_cactus
+  | Game_setup_camel
+  | Win_cactus
+  | Win_camel
+  | Lose_cactus
+  | Lose_camel
+
+let all_popups =
+  [
+    Start;
+    Help;
+    Paused;
+    Choose_side_cactus;
+    Choose_side_camel;
+    Game_setup_cactus;
+    Game_setup_camel;
+    Win_cactus;
+    Win_camel;
+    Lose_cactus;
+    Lose_camel;
+  ]
+
+(* [popup_file p] is the picture of popup [p] in assets/popups *)
+let popup_file = function
+  | Start -> "start"
+  | Help -> "help"
+  | Paused -> "paused"
+  | Choose_side_cactus -> "choose_side_cactus"
+  | Choose_side_camel -> "choose_side_camel"
+  | Game_setup_cactus -> "game_setup_cactus"
+  | Game_setup_camel -> "game_setup_camel"
+  | Win_cactus -> "win_cactus"
+  | Win_camel -> "win_camel"
+  | Lose_cactus -> "lose_cactus"
+  | Lose_camel -> "lose_camel"
+
 type sprites = {
   camel : Raylib.Texture.t option;
   cactus : Raylib.Texture.t option;
   overlay : Raylib.Texture.t option;
   block : Raylib.Texture.t option;
+  popups : (popup * Raylib.Texture.t) list;
+  fonts : (text_style * Raylib.Font.t) list;
   wall : Raylib.Texture.t option;
 }
 
@@ -56,14 +152,45 @@ let load_png path =
     Some tex
   end
   else None
+
+(* [load_font st] is style [st] paired with its font from assets/fonts,
+   loaded at its Raylib size, or [None] if the font file does not exist. *)
+let load_font st =
+  let path = "assets/fonts/" ^ (spec st).file ^ ".ttf" in
+  if Sys.file_exists path then begin
+    let font = Raylib.load_font_ex path (int_of_float (raylib_size st)) None in
+    Raylib.set_texture_filter (Raylib.Font.texture font) Raylib.TextureFilter.Bilinear;
+    Some (st, font)
+  end
+  else None
+
+(* [load_popup p] is popup [p] paired with its picture from assets/popups,
+   or [None] if the picture file does not exist. *)
+let load_popup p =
+  match load_png ("assets/popups/" ^ popup_file p ^ ".png") with
+  | Some tex -> Some (p, tex)
+  | None -> None
+
 let load_sprites () =
-  { camel = load_png "assets/camel.png"; cactus = load_png "assets/cactus.png";  overlay = load_png "assets/overlay.png"; block = load_png "assets/movable_wall.png"; wall = load_png "assets/immovable_wall.png"; }
+  {
+    camel = load_png "assets/camel.png";
+    cactus = load_png "assets/cactus.png";
+    overlay = load_png "assets/overlay.png";
+   
+    popups = List.filter_map load_popup all_popups;
+    fonts = List.filter_map load_font all_styles;
+  block = load_png "assets/movable_wall.png"; 
+  wall = load_png "assets/immovable_wall.png"; }
 
 let unload_sprites s =
   Option.iter Raylib.unload_texture s.camel;
   Option.iter Raylib.unload_texture s.cactus;
   Option.iter Raylib.unload_texture s.overlay;
   Option.iter Raylib.unload_texture s.block;
+  List.iter (fun (_, tex) -> Raylib.unload_texture tex) s.popups;
+  List.iter (fun (_, font) -> Raylib.unload_font font) s.fonts
+
+let popup_picture s p = List.assoc_opt p s.popups
   Option.iter Raylib.unload_texture s.wall
 (* [sprite_of_role s r] is the picture for side [r], if [s] has one. *)
 let sprite_of_role s = function
@@ -170,10 +297,44 @@ let fit_camera () =
 let to_canvas v = Raylib.get_screen_to_world_2d v (fit_camera ())
 let ink = Raylib.Color.create 0 0 128 255 (* navy, like the overlay text *)
 
-(* [draw_stats lines] writes [lines] down the STATS panel, one per row. *)
-let draw_stats lines =
+let draw_text s st str x y color =
+  let sp = spec st in
+  let box_h = sp.size *. sp.line_height in
+  match List.assoc_opt st s.fonts with
+  | Some font ->
+      (* Raylib puts the top of the font's full height at y; Figma centers
+         that height in the line box, so move it down by half the difference *)
+      let size = raylib_size st in
+      let top = y +. ((box_h -. size) /. 2.) in
+      Raylib.draw_text_ex font str (Raylib.Vector2.create x top) size sp.spacing color
+  | None ->
+      let top = y +. ((box_h -. sp.size) /. 2.) in
+      Raylib.draw_text str (int_of_float x) (int_of_float top) (int_of_float sp.size) color
+
+let measure_text s st str =
+  let sp = spec st in
+  let width =
+    match List.assoc_opt st s.fonts with
+    | Some font ->
+        Raylib.Vector2.x (Raylib.measure_text_ex font str (raylib_size st) sp.spacing)
+    | None -> float (Raylib.measure_text str (int_of_float sp.size))
+  in
+  (width, sp.size *. sp.line_height)
+
+let fit_text s st str max_w =
+  let fits t = fst (measure_text s st t) <= max_w in
+  (* [shorten n] is the first [n] characters of [str] and "...", or the
+     longest such text that fits *)
+  let rec shorten n =
+    let t = String.sub str 0 n ^ "..." in
+    if n = 0 || fits t then t else shorten (n - 1)
+  in
+  if fits str then str else shorten (String.length str - 1)
+
+(* [draw_stats s lines] writes [lines] down the STATS panel, one per row. *)
+let draw_stats s lines =
   List.iteri
-    (fun i line -> Raylib.draw_text line 64 (248 + (34 * i)) 24 ink)
+    (fun i line -> draw_text s Body line 64. (248. +. (34. *. float i)) ink)
     lines
 
 let draw ?(extra = fun () -> ()) sprites g outcome =
@@ -186,7 +347,7 @@ let draw ?(extra = fun () -> ()) sprites g outcome =
   Option.iter (fun tex -> Raylib.draw_texture tex 0 0 Raylib.Color.white) sprites.overlay;
   let time_text = Printf.sprintf "Time: %.1f" (Game.time_left g) in
   let status_text = "Status: " ^ string_of_outcome outcome in
-  draw_stats [ time_text; status_text ];
+  draw_stats sprites [ time_text; status_text ];
   extra ();
   Raylib.end_mode_2d ();
   Raylib.end_drawing ()

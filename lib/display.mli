@@ -6,6 +6,35 @@ val render : Game.t -> Game.outcome -> string
     seconds left in [g] (one decimal), then the outcome [o], one item per
     line. *)
 
+type text_style =
+  | Title  (** Figma "display": Fredoka Bold 60. Title screen only. *)
+  | Headline  (** Fredoka SemiBold 42: popup ribbons, card names *)
+  | Subhead  (** Fredoka SemiBold 30: panel and section titles *)
+  | Number  (** Baloo 2 ExtraBold 48: big numbers *)
+  | Label  (** Baloo 2 Bold 21, letters 4 px apart: HUD labels, tags *)
+  | Key  (** Baloo 2 ExtraBold 24: keycap letters *)
+  | Body  (** Nunito Bold 24: goals, reasons, normal text *)
+  | Small  (** Nunito SemiBold 18: captions *)
+  | Stat  (** Baloo 2 ExtraBold 22: values in the win and lose stat chips *)
+(** The text styles of the Figma design system (its Type section), and
+    [Stat], with their sizes in canvas pixels. *)
+
+type popup =
+  | Start  (** the title the game opens on *)
+  | Help  (** how to play *)
+  | Paused
+  | Choose_side_cactus  (** choose your side, with the cactus picked *)
+  | Choose_side_camel  (** choose your side, with the camel picked *)
+  | Game_setup_cactus  (** set up your round, with the cactus picked *)
+  | Game_setup_camel  (** set up your round, with the camel picked *)
+  | Win_cactus  (** you won playing the cactus *)
+  | Win_camel  (** you won playing the camel *)
+  | Lose_cactus  (** you lost playing the cactus *)
+  | Lose_camel  (** you lost playing the camel *)
+(** The popups designed in Figma. Each one's picture is a file in
+    [assets/popups], as big as the canvas: see-through, except the popup
+    and the translucent dim behind it. *)
+
 type sprites
 (** The camel, cactus, movable wall, immovable wall and overlay pictures.
     AF: each picture is either loaded or absent. Missing entity and wall
@@ -22,12 +51,39 @@ val unload_sprites : sprites -> unit
 (** [unload_sprites s] frees the pictures in [s].
     Requires: the Raylib window is still open. *)
 
+val popup_picture : sprites -> popup -> Raylib.Texture.t option
+(** [popup_picture s p] is the picture of popup [p] in [s], or [None] if
+    [s] has none. Draw it at canvas pixel (0, 0). *)
+
 val draw : ?extra:(unit -> unit) -> sprites -> Game.t -> Game.outcome -> unit
 (** [draw s g o] draws one frame showing [g], including the immovable walls,
     movable walls, entities, and game statistics. Interior walls use repeated
     immovable wall art, while movable walls use cactus artwork and show a green
     line when being carried. Missing world assets use colored rectangles.
     [extra ()] draws additional content in canvas coordinates.
+    Requires: the Raylib window is open. *)
+
+val draw_text :
+  sprites -> text_style -> string -> float -> float -> Raylib.Color.t -> unit
+(** [draw_text s st str x y c] writes [str] in style [st] and color [c] as
+    Figma would in a text box whose top-left corner is canvas pixel
+    ([x], [y]): one line, as tall as the style's line height, with the
+    letters centered in it. So [x] and [y] can be copied from a text layer
+    in Figma. Uses the font of [st] from [s], or Raylib's built-in font if
+    [s] has none.
+    Requires: the Raylib window is open and drawing, inside [Display.draw]'s
+    [extra]. *)
+
+val measure_text : sprites -> text_style -> string -> float * float
+(** [measure_text s st str] is the width and height, in canvas pixels, of
+    the text box [draw_text s st str] fills: the width of the letters and
+    the line height of [st].
+    Requires: the Raylib window is open. *)
+
+val fit_text : sprites -> text_style -> string -> float -> string
+(** [fit_text s st str w] is [str] if [measure_text s st str] is at most
+    [w] wide; otherwise the longest beginning of [str] that, with "..."
+    added, is at most [w] wide (just "..." if no beginning fits).
     Requires: the Raylib window is open. *)
 
 val to_canvas : Raylib.Vector2.t -> Raylib.Vector2.t

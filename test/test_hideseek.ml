@@ -1642,7 +1642,7 @@ let menu_tests =
   let v1 = Some (Weights.load "../models/2026-11-27-2000-rounds-seed-42.txt") in
   let v2 =
     let ag = Ppo.init ~version:Ppo.V2 (Random.State.make [| 0 |]) in
-    Some Weights.{ seed = 0; repeat = 1; hider = Some ag; hunter = None }
+    Some Weights.{ seed = 0; hider = Some ag; hunter = None; repeat = 1 }
   in
   [
     ( "Classic is classic, even for a V2 model" >:: fun _ ->
@@ -1657,6 +1657,160 @@ let menu_tests =
       assert_bool "classic" (Menu.classic (choices Auto) v1) );
     ( "Auto with a V2 model is blocks" >:: fun _ ->
       assert_bool "blocks" (not (Menu.classic (choices Auto) v2)) );
+  ]
+
+(* ---------- Start ---------- *)
+
+(* [Start.button_at]: the middle of each button, the edges of the start
+   button (left and top in, right and bottom out), the gap between help and
+   quit, and outside the popup. Figma: start (573, 531) 178 x 56, help
+   (529, 611) 127 x 56, quit (672, 611) 123 x 56 *)
+let start_tests =
+  let at name x y expected =
+    name >:: fun _ ->
+    assert_equal ~printer:(function
+      | Some Start.Play -> "Play"
+      | Some Start.Help -> "Help"
+      | Some Start.Quit -> "Quit"
+      | None -> "None")
+      expected (Start.button_at x y)
+  in
+  [
+    at "middle of start" 662. 559. (Some Start.Play);
+    at "middle of help" 592. 639. (Some Start.Help);
+    at "middle of quit" 733. 639. (Some Start.Quit);
+    at "top-left corner of start is in" 573. 531. (Some Start.Play);
+    at "right edge of start is out" 751. 559. None;
+    at "bottom edge of start is out" 662. 587. None;
+    at "between help and quit" 664. 639. None;
+    at "outside the popup" 10. 10. None;
+  ]
+
+(* ---------- Ui ---------- *)
+
+(* [Ui.box] moves Figma's numbers onto the canvas; [Ui.find] picks the
+   first button that has the pixel, so an overlap goes to the earlier one *)
+let ui_tests =
+  let r = Ui.box (100., 200.) 10. 20. 30. 40. in
+  [
+    ( "box adds the popup's corner" >:: fun _ ->
+      assert_equal ~printer:string_of_float 110. r.pos.x;
+      assert_equal ~printer:string_of_float 220. r.pos.y );
+    ( "box keeps the size" >:: fun _ ->
+      assert_equal ~printer:string_of_float 30. r.w;
+      assert_equal ~printer:string_of_float 40. r.h );
+    ( "find picks the first of two overlapping buttons" >:: fun _ ->
+      let buttons = [ ("a", r); ("b", r) ] in
+      assert_equal (Some "a") (Ui.find buttons 120. 230.) );
+    ( "find with no buttons is None" >:: fun _ ->
+      assert_equal None (Ui.find [] 120. 230.) );
+  ]
+
+(* ---------- Chip ---------- *)
+
+(* [Chip.flow] with a pretend font 10 wide per letter, from (100, 200):
+   "ab" is 20 + 36 = 56 wide, "abc" 66 *)
+let chip_tests =
+  let text_w s = 10. *. float (String.length s) in
+  let show (r : Rect.t) = Printf.sprintf "(%g, %g) %g x %g" r.pos.x r.pos.y r.w r.h in
+  let rect x y w = Rect.{ pos = Vec2d.{ x; y }; w; h = Chip.height } in
+  let flow name max_w labels expected =
+    name >:: fun _ ->
+    assert_equal ~printer:(fun rs -> String.concat "; " (List.map show rs))
+      expected
+      (Chip.flow ~text_w ~x:100. ~y:200. ~max_w labels)
+  in
+  [
+    ( "width is the text and 18 on each side" >:: fun _ ->
+      assert_equal ~printer:string_of_float 66. (Chip.width text_w "abc") );
+    flow "no chips" 600. [] [];
+    flow "the first chip starts the first line" 600. [ "ab" ] [ rect 100. 200. 56. ];
+    flow "the next chip goes 8 to the right" 600. [ "ab"; "abc" ]
+      [ rect 100. 200. 56.; rect 164. 200. 66. ];
+    flow "a chip that ends exactly at the edge stays" 130. [ "ab"; "abc" ]
+      [ rect 100. 200. 56.; rect 164. 200. 66. ];
+    flow "a chip past the edge starts the next line, 47 down" 129. [ "ab"; "abc" ]
+      [ rect 100. 200. 56.; rect 100. 247. 66. ];
+    flow "a chip too wide for any line still gets the first spot" 10. [ "abc" ]
+      [ rect 100. 200. 66. ];
+    flow "after a too-wide chip the next one wraps" 10. [ "abc"; "ab" ]
+      [ rect 100. 200. 66.; rect 100. 247. 56. ];
+    flow "three lines" 60. [ "ab"; "ab"; "ab" ]
+      [ rect 100. 200. 56.; rect 100. 247. 56.; rect 100. 294. 56. ];
+  ]
+
+(* ---------- Over ---------- *)
+
+let over_tests =
+  let cactus =
+    Over.
+      { play_hunter = false; opponent = "Greedy"; classic = false; time_limit = 20. }
+  in
+  let camel = { cactus with play_hunter = true } in
+  let show_popup = function
+    | Some Display.Win_cactus -> "Win_cactus"
+    | Some Display.Win_camel -> "Win_camel"
+    | Some Display.Lose_cactus -> "Lose_cactus"
+    | Some Display.Lose_camel -> "Lose_camel"
+    | Some _ -> "another popup"
+    | None -> "None"
+  in
+  let popup name r o expected =
+    name >:: fun _ -> assert_equal ~printer:show_popup expected (Over.popup r o)
+  in
+  let sub name r o time_left expected =
+    name >:: fun _ ->
+    assert_equal ~printer:Fun.id expected (Over.subline r o ~time_left)
+  in
+  let survived name r time_left expected =
+    name >:: fun _ ->
+    assert_equal ~printer:Fun.id expected (Over.time_survived r ~time_left)
+  in
+  (* Figma: play again (421.5, 704) 187 x 56, menu (624.5, 704) 139 x 56,
+     quit (779.5, 704) 123 x 56 *)
+  let at name x y expected =
+    name >:: fun _ ->
+    assert_equal ~printer:(function
+      | Some Over.Play_again -> "Play_again"
+      | Some Over.Menu -> "Menu"
+      | Some Over.Quit -> "Quit"
+      | None -> "None")
+      expected (Over.button_at x y)
+  in
+  [
+    popup "cactus survives: win" cactus Game.Hiders_win (Some Display.Win_cactus);
+    popup "cactus caught: lose" cactus Game.Hunters_win (Some Display.Lose_cactus);
+    popup "camel catches: win" camel Game.Hunters_win (Some Display.Win_camel);
+    popup "camel runs out of time: lose" camel Game.Hiders_win
+      (Some Display.Lose_camel);
+    popup "no popup while the round goes on" cactus Game.Ongoing None;
+    sub "win as cactus: the time limit" cactus Game.Hiders_win 0.
+      "20s on the clock, and the camel never touched you.";
+    sub "win as cactus: a limit that is not whole"
+      { cactus with time_limit = 12.5 } Game.Hiders_win 0.
+      "12.5s on the clock, and the camel never touched you.";
+    sub "win as camel: seconds taken, rounded down" camel Game.Hunters_win 7.4
+      "you caught the yummy cactus in 12s!";
+    sub "lose as cactus: seconds left, rounded up" cactus Game.Hunters_win 7.4
+      "caught with 8s left. so close!";
+    sub "lose as cactus: taken and left add up to the limit" cactus
+      Game.Hunters_win 7.5 "caught with 8s left. so close!";
+    sub "lose as camel: no time left" camel Game.Hiders_win 0.
+      "lost with 0s left. so close!";
+    sub "no subline while the round goes on" cactus Game.Ongoing 5. "";
+    survived "the whole time" cactus 0. "20 s / 20 s";
+    survived "part of the time, rounded down" cactus 7.4 "12 s / 20 s";
+    survived "taken and left add up to the limit" cactus 7.5 "12 s / 20 s";
+    survived "almost none of a long round" { cactus with time_limit = 100. } 99.9
+      "0 s / 100 s";
+    at "middle of play again" 515. 732. (Some Over.Play_again);
+    at "middle of menu" 694. 732. (Some Over.Menu);
+    at "middle of quit" 841. 732. (Some Over.Quit);
+    at "top-left corner of play again is in" 421.5 704. (Some Over.Play_again);
+    at "right edge of quit is out" 902.5 732. None;
+    at "bottom edge of menu is out" 694. 760. None;
+    at "between play again and menu" 616. 732. None;
+    at "outside the popup" 10. 10. None;
   ]
 
 (* ---------- Rules ---------- *)
@@ -2441,6 +2595,7 @@ let suite =
     "mlp" >::: mlp_tests; "ppo" >::: ppo_tests;
     "trainer_ppo" >::: trainer_ppo_tests;
     "weights" >::: weights_tests; "speed" >::: speed_tests;
-    "jitter" >::: jitter_tests; "menu" >::: menu_tests ]
+    "jitter" >::: jitter_tests; "menu" >::: menu_tests;
+    "start" >::: start_tests; "ui" >::: ui_tests; "chip" >::: chip_tests; "over" >::: over_tests ]
 
 let () = run_test_tt_main suite
