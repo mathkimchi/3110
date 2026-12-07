@@ -2458,6 +2458,81 @@ let smooth_tests =
           let g, _ = Game.step g Trainer.dt in
           assert_equal ~msg 1 (List.length (World.carrying (Game.world g))))
         (List.init 40 Fun.id) );
+    ( "Spawn.default_doors: a block in any of them forces the hunter into a detour"
+    >:: fun _ ->
+      List.iter
+        (fun (d : Spawn.door) ->
+          (* the hider 60 to one side of the door, the hunter 60 to the other *)
+          let put (e : Entity.t) k =
+            let x, y = if d.across_x then (d.x +. k, d.y) else (d.x, d.y +. k) in
+            { e with pos = Vec2d.{ x = x -. (e.size /. 2.); y = y -. (e.size /. 2.) } }
+          in
+          let w = World.default in
+          let w =
+            World.with_entities w
+              (List.map
+                 (fun (e : Entity.t) ->
+                   match e.role with Entity.Hider -> put e 60. | Entity.Hunter -> put e (-60.))
+                 (World.entities w))
+          in
+          let sealed = World.with_blocks w
+              [ Rect.{ pos = Vec2d.{ x = d.x -. 15.; y = d.y -. 15. }; w = 30.; h = 30. } ] in
+          let msg = Printf.sprintf "door (%g, %g)" d.x d.y in
+          assert_bool msg (Trainer.forced_detour sealed > Trainer.detour_scale))
+        Spawn.default_doors );
+    ( "Spawn.near_gap: the hider carries a block near a door, the hunter across it"
+    >:: fun _ ->
+      List.iter
+        (fun seed ->
+          let rng = Random.State.make [| seed |] in
+          let w = Spawn.near_gap rng (spawn seed) in
+          let h = List.hd (World.hiders w) and u = List.hd (World.hunters w) in
+          let msg = string_of_int seed in
+          let hb = Entity.hitbox h and ub = Entity.hitbox u in
+          let solid = World.walls w @ World.blocks w in
+          assert_bool msg (List.for_all (fun o -> not (Rect.overlaps o hb)) solid);
+          assert_bool msg (List.for_all (fun o -> not (Rect.overlaps o ub)) solid);
+          assert_bool msg (Vec2d.dist (center h) (center u) >= 100.);
+          assert_equal ~msg 4 (List.length (World.blocks w));
+          match World.carrying w with
+          | [ { hider; block } ] ->
+              assert_equal ~msg h.id hider;
+              let b = Rect.center (List.nth (World.blocks w) block) in
+              (* the block is within 45 of a door's center, across it *)
+              assert_bool msg
+                (List.exists
+                   (fun (d : Spawn.door) -> Vec2d.dist b Vec2d.{ x = d.x; y = d.y } <= 46.)
+                   Spawn.default_doors);
+              (* and still carried after a step of holding Space *)
+              let grab : (module Strategy.S) =
+                (module struct let decide _ _ = Strategy.{ dir = Vec2d.zero; grab = true } end)
+              in
+              let g = Game.init ~time_limit:1. w [ grab; (module Strategy.Stay) ] in
+              let g, _ = Game.step g Trainer.dt in
+              assert_equal ~msg 1 (List.length (World.carrying (Game.world g)))
+          | _ -> assert_failure (msg ^ ": the hider should carry one block"))
+        (List.init 40 Fun.id) );
+    ( "Spawn.near_gap: no doors or no blocks, no change" >:: fun _ ->
+      let w = Spawn.randomize (Random.State.make [| 1 |]) World.classic in
+      assert_equal (positions w) (positions (Spawn.near_gap (Random.State.make [| 1 |]) w));
+      let w = Spawn.randomize (Random.State.make [| 1 |]) World.default in
+      assert_equal (positions w) (positions (Spawn.near_gap ~doors:[] (Random.State.make [| 1 |]) w)) );
+    ( "Trainer.play_ppo ~carry: holding a block pays the hider more" >:: fun _ ->
+      (* a trained hider wired to keep holding the block it starts with (the
+         trained one lets go at once) *)
+      let ag =
+        Ppo.encourage_holding (Option.get (Weights.load "../models/blocks-smooth.txt").hider)
+      in
+      let w = Spawn.near_gap (Random.State.make [| 5 |]) (spawn 5) in
+      let total carry =
+        let _, _, (ex : Trainer.experience) =
+          Trainer.play_ppo ~carry (Random.State.make [| 9 |]) ~time_limit:0.5 ~hider:(Some ag)
+            ~hunter:None w
+        in
+        (* the same moves both times: the returns differ only by the bonus *)
+        Array.fold_left (fun acc (s : Ppo.sample) -> acc +. s.ret) 0. ex.hider
+      in
+      assert_bool "more with a carry bonus" (total 1. > total 0.) );
     ( "Spawn.near_block: no blocks, no change" >:: fun _ ->
       let w = Spawn.randomize (Random.State.make [| 1 |]) World.classic in
       assert_equal (positions w) (positions (Spawn.near_block (Random.State.make [| 1 |]) w)) );

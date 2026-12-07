@@ -1,0 +1,1051 @@
+train --rounds=3000 --time=100 --seed=52 --hider=ppo --hunter=ppo --speed=inf --batch=20 --out=models/history/hider-gap-c50-s52.txt --in=models/blocks-smooth.txt --map=blocks --shield-bonus=0 --jitter=0 --path-shaping=0.5 --rules=fair --repeat=4 --noise-halflife=0.5 --detour-bonus=3 --carry-bonus=0.5 --near-block=0.25 --near-gap=0.5 --freeze-hunter  (dt 0.05 s)
+INFO: Initializing raylib 6.0
+INFO: Platform backend: DESKTOP (GLFW)
+INFO: Supported raylib modules:
+INFO:     > rcore:..... loaded (mandatory)
+INFO:     > rlgl:...... loaded (mandatory)
+INFO:     > rshapes:... loaded (optional)
+INFO:     > rtextures:. loaded (optional)
+INFO:     > rtext:..... loaded (optional)
+INFO:     > rmodels:... loaded (optional)
+INFO:     > raudio:.... loaded (optional)
+INFO: DISPLAY: Device initialized successfully 
+INFO:     > Display size: 3200 x 2000
+INFO:     > Screen size:  800 x 650
+INFO:     > Render size:  800 x 650
+INFO:     > Viewport offsets: 0, 0
+INFO: GLAD: OpenGL extensions loaded successfully
+INFO: GL: Supported extensions count: 233
+INFO: GL: OpenGL device information:
+INFO:     > Vendor:   Mesa
+INFO:     > Renderer: llvmpipe (LLVM 22.1.2, 256 bits)
+INFO:     > Version:  4.6 (Core Profile) Mesa 26.2.4-1ubuntu1~26.04.1
+INFO:     > GLSL:     4.60
+INFO: GL: VAO extension detected, VAO functions loaded successfully
+INFO: GL: NPOT textures extension detected, full NPOT textures supported
+INFO: GL: DXT compressed textures supported
+INFO: GL: ETC2/EAC compressed textures supported
+INFO: PLATFORM: DESKTOP (GLFW - X11): Initialized successfully
+INFO: TEXTURE: [ID 1] Texture loaded successfully (1x1 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 1] Default texture loaded successfully
+INFO: SHADER: [ID 1] Vertex shader compiled successfully
+INFO: SHADER: [ID 2] Fragment shader compiled successfully
+INFO: SHADER: [ID 3] Program shader loaded successfully
+INFO: SHADER: [ID 3] Default shader loaded successfully
+INFO: RLGL: Render batch vertex buffers loaded successfully in RAM (CPU)
+INFO: RLGL: Render batch vertex buffers loaded successfully in VRAM (GPU)
+INFO: RLGL: Default OpenGL state initialized successfully
+INFO: TEXTURE: [ID 2] Texture loaded successfully (128x128 | GRAY_ALPHA | 1 mipmaps)
+INFO: FONT: Default font loaded successfully (224 glyphs)
+INFO: SYSTEM: Working Directory: /home/kaikai/cs3110/finalproj
+INFO: FILEIO: [assets/immovable_wall.png] File loaded successfully
+INFO: IMAGE: Data loaded successfully (500x500 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 3] Texture loaded successfully (500x500 | R8G8B8A8 | 1 mipmaps)
+INFO: FILEIO: [assets/fonts/Fredoka-Bold.ttf] File loaded successfully
+INFO: TEXTURE: [ID 4] Texture loaded successfully (1024x512 | GRAY_ALPHA | 1 mipmaps)
+INFO: FONT: Data loaded successfully (73 pixel size | 95 glyphs)
+INFO: FILEIO: [assets/fonts/Fredoka-SemiBold.ttf] File loaded successfully
+INFO: TEXTURE: [ID 5] Texture loaded successfully (512x512 | GRAY_ALPHA | 1 mipmaps)
+INFO: FONT: Data loaded successfully (51 pixel size | 95 glyphs)
+INFO: FILEIO: [assets/fonts/Fredoka-SemiBold.ttf] File loaded successfully
+INFO: TEXTURE: [ID 6] Texture loaded successfully (512x256 | GRAY_ALPHA | 1 mipmaps)
+INFO: FONT: Data loaded successfully (36 pixel size | 95 glyphs)
+INFO: FILEIO: [assets/fonts/Baloo2-ExtraBold.ttf] File loaded successfully
+INFO: TEXTURE: [ID 7] Texture loaded successfully (1024x512 | GRAY_ALPHA | 1 mipmaps)
+INFO: FONT: Data loaded successfully (77 pixel size | 95 glyphs)
+INFO: FILEIO: [assets/fonts/Baloo2-Bold.ttf] File loaded successfully
+INFO: TEXTURE: [ID 8] Texture loaded successfully (512x256 | GRAY_ALPHA | 1 mipmaps)
+INFO: FONT: Data loaded successfully (34 pixel size | 95 glyphs)
+INFO: FILEIO: [assets/fonts/Baloo2-ExtraBold.ttf] File loaded successfully
+INFO: TEXTURE: [ID 9] Texture loaded successfully (512x256 | GRAY_ALPHA | 1 mipmaps)
+INFO: FONT: Data loaded successfully (38 pixel size | 95 glyphs)
+INFO: FILEIO: [assets/fonts/Nunito-Bold.ttf] File loaded successfully
+INFO: TEXTURE: [ID 10] Texture loaded successfully (512x256 | GRAY_ALPHA | 1 mipmaps)
+INFO: FONT: Data loaded successfully (33 pixel size | 95 glyphs)
+INFO: FILEIO: [assets/fonts/Nunito-SemiBold.ttf] File loaded successfully
+INFO: TEXTURE: [ID 11] Texture loaded successfully (256x256 | GRAY_ALPHA | 1 mipmaps)
+INFO: FONT: Data loaded successfully (25 pixel size | 95 glyphs)
+INFO: FILEIO: [assets/fonts/Baloo2-ExtraBold.ttf] File loaded successfully
+INFO: TEXTURE: [ID 12] Texture loaded successfully (512x256 | GRAY_ALPHA | 1 mipmaps)
+INFO: FONT: Data loaded successfully (35 pixel size | 95 glyphs)
+INFO: FILEIO: [assets/popups/start.png] File loaded successfully
+INFO: IMAGE: Data loaded successfully (1324x1080 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 13] Texture loaded successfully (1324x1080 | R8G8B8A8 | 1 mipmaps)
+INFO: FILEIO: [assets/popups/help.png] File loaded successfully
+INFO: IMAGE: Data loaded successfully (1324x1080 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 14] Texture loaded successfully (1324x1080 | R8G8B8A8 | 1 mipmaps)
+INFO: FILEIO: [assets/popups/paused.png] File loaded successfully
+INFO: IMAGE: Data loaded successfully (1324x1080 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 15] Texture loaded successfully (1324x1080 | R8G8B8A8 | 1 mipmaps)
+INFO: FILEIO: [assets/popups/choose_side_cactus.png] File loaded successfully
+INFO: IMAGE: Data loaded successfully (1324x1080 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 16] Texture loaded successfully (1324x1080 | R8G8B8A8 | 1 mipmaps)
+INFO: FILEIO: [assets/popups/choose_side_camel.png] File loaded successfully
+INFO: IMAGE: Data loaded successfully (1324x1080 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 17] Texture loaded successfully (1324x1080 | R8G8B8A8 | 1 mipmaps)
+INFO: FILEIO: [assets/popups/game_setup_cactus.png] File loaded successfully
+INFO: IMAGE: Data loaded successfully (1324x1080 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 18] Texture loaded successfully (1324x1080 | R8G8B8A8 | 1 mipmaps)
+INFO: FILEIO: [assets/popups/game_setup_camel.png] File loaded successfully
+INFO: IMAGE: Data loaded successfully (1324x1080 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 19] Texture loaded successfully (1324x1080 | R8G8B8A8 | 1 mipmaps)
+INFO: FILEIO: [assets/popups/win_cactus.png] File loaded successfully
+INFO: IMAGE: Data loaded successfully (1324x1080 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 20] Texture loaded successfully (1324x1080 | R8G8B8A8 | 1 mipmaps)
+INFO: FILEIO: [assets/popups/win_camel.png] File loaded successfully
+INFO: IMAGE: Data loaded successfully (1300x1056 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 21] Texture loaded successfully (1300x1056 | R8G8B8A8 | 1 mipmaps)
+INFO: FILEIO: [assets/popups/lose_cactus.png] File loaded successfully
+INFO: IMAGE: Data loaded successfully (1324x1080 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 22] Texture loaded successfully (1324x1080 | R8G8B8A8 | 1 mipmaps)
+INFO: FILEIO: [assets/popups/lose_camel.png] File loaded successfully
+INFO: IMAGE: Data loaded successfully (1324x1080 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 23] Texture loaded successfully (1324x1080 | R8G8B8A8 | 1 mipmaps)
+INFO: FILEIO: [assets/movable_wall.png] File loaded successfully
+INFO: IMAGE: Data loaded successfully (500x500 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 24] Texture loaded successfully (500x500 | R8G8B8A8 | 1 mipmaps)
+INFO: FILEIO: [assets/overlay.png] File loaded successfully
+INFO: IMAGE: Data loaded successfully (1324x1080 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 25] Texture loaded successfully (1324x1080 | R8G8B8A8 | 1 mipmaps)
+INFO: FILEIO: [assets/cactus.png] File loaded successfully
+INFO: IMAGE: Data loaded successfully (500x500 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 26] Texture loaded successfully (500x500 | R8G8B8A8 | 1 mipmaps)
+INFO: FILEIO: [assets/camel.png] File loaded successfully
+INFO: IMAGE: Data loaded successfully (500x500 | R8G8B8A8 | 1 mipmaps)
+INFO: TEXTURE: [ID 27] Texture loaded successfully (500x500 | R8G8B8A8 | 1 mipmaps)
+loaded models/blocks-smooth.txt (saved by a run with --seed=31)
+rewired the hider network to keep holding blocks
+logging every batch to results/2026-12-07-hider-gap-c50-s52-train.csv
+round 1/3000: hunters win in  2.45 s | hiders   0.0% hunters 100.0% | x30.4
+round 2/3000: hunters win in  2.90 s | hiders   0.0% hunters 100.0% | x80.0
+round 3/3000: hunters win in  1.50 s | hiders   0.0% hunters 100.0% | x99.6
+round 4/3000: hunters win in  4.05 s | hiders   0.0% hunters 100.0% | x127.0
+round 5/3000: hunters win in  2.40 s | hiders   0.0% hunters 100.0% | x70.2
+round 6/3000: hunters win in  4.30 s | hiders   0.0% hunters 100.0% | x231.7
+round 7/3000: hunters win in  3.35 s | hiders   0.0% hunters 100.0% | x51.8
+round 8/3000: hunters win in  3.30 s | hiders   0.0% hunters 100.0% | x69.9
+round 9/3000: hunters win in  3.45 s | hiders   0.0% hunters 100.0% | x101.1
+round 10/3000: hunters win in  2.50 s | hiders   0.0% hunters 100.0% | x42.9
+round 11/3000: hunters win in 12.05 s | hiders   0.0% hunters 100.0% | x107.4
+round 12/3000: hunters win in  2.55 s | hiders   0.0% hunters 100.0% | x65.0
+round 13/3000: hunters win in 11.05 s | hiders   0.0% hunters 100.0% | x188.9
+round 14/3000: hunters win in  2.55 s | hiders   0.0% hunters 100.0% | x87.2
+round 15/3000: hunters win in 24.50 s | hiders   0.0% hunters 100.0% | x65.6
+round 16/3000: hunters win in 40.10 s | hiders   0.0% hunters 100.0% | x142.2
+round 17/3000: hunters win in  3.20 s | hiders   0.0% hunters 100.0% | x46.8
+round 18/3000: hunters win in  2.85 s | hiders   0.0% hunters 100.0% | x42.9
+round 19/3000: hunters win in  1.40 s | hiders   0.0% hunters 100.0% | x70.5
+round 20/3000: hunters win in  7.70 s | hiders   0.0% hunters 100.0% | x111.8
+  rounds 1-20: average survival 6.91 s
+  updated after round 20 in 0.24 s
+    hider  policy loss   -0.0240 | value loss       0.0047 | asymmetry policy   0.0602 value   0.0006
+  hider carried a block 26.2% of steps, 0.75 grabs per round, shielded 14.2% of steps
+round 21/3000: hunters win in 36.15 s | hiders   0.0% hunters 100.0% | x75.2
+round 22/3000: hunters win in 16.05 s | hiders   0.0% hunters 100.0% | x95.2
+round 23/3000: hunters win in  1.25 s | hiders   0.0% hunters 100.0% | x76.1
+round 24/3000: hunters win in  2.45 s | hiders   0.0% hunters 100.0% | x66.4
+round 25/3000: hunters win in  2.10 s | hiders   0.0% hunters 100.0% | x64.1
+round 26/3000: hunters win in  1.10 s | hiders   0.0% hunters 100.0% | x82.1
+round 27/3000: hunters win in  2.80 s | hiders   0.0% hunters 100.0% | x53.7
+round 28/3000: hunters win in 57.50 s | hiders   0.0% hunters 100.0% | x101.7
+round 29/3000: hunters win in  4.50 s | hiders   0.0% hunters 100.0% | x93.8
+round 30/3000: hunters win in 25.30 s | hiders   0.0% hunters 100.0% | x79.6
+round 31/3000: hunters win in  1.70 s | hiders   0.0% hunters 100.0% | x79.7
+round 32/3000: hunters win in  3.90 s | hiders   0.0% hunters 100.0% | x58.2
+round 33/3000: hunters win in  3.70 s | hiders   0.0% hunters 100.0% | x49.2
+round 34/3000: hunters win in  2.05 s | hiders   0.0% hunters 100.0% | x71.9
+round 35/3000: hunters win in 18.85 s | hiders   0.0% hunters 100.0% | x85.0
+round 36/3000: hunters win in  2.90 s | hiders   0.0% hunters 100.0% | x60.7
+round 37/3000: hunters win in 20.15 s | hiders   0.0% hunters 100.0% | x77.4
+round 38/3000: hunters win in  3.30 s | hiders   0.0% hunters 100.0% | x84.8
+round 39/3000: hunters win in  2.85 s | hiders   0.0% hunters 100.0% | x72.2
+round 40/3000: hunters win in 13.05 s | hiders   0.0% hunters 100.0% | x128.6
+  rounds 21-40: average survival 11.08 s
+  updated after round 40 in 0.25 s
+    hider  policy loss    0.0050 | value loss       0.0112 | asymmetry policy   0.0665 value   0.0010
+  hider carried a block 24.5% of steps, 0.80 grabs per round, shielded 5.3% of steps
+round 41/3000: hunters win in  3.20 s | hiders   0.0% hunters 100.0% | x111.9
+round 42/3000: hunters win in  2.40 s | hiders   0.0% hunters 100.0% | x49.7
+round 43/3000: hunters win in  1.20 s | hiders   0.0% hunters 100.0% | x71.0
+round 44/3000: hunters win in  3.85 s | hiders   0.0% hunters 100.0% | x44.3
+round 45/3000: hunters win in 33.90 s | hiders   0.0% hunters 100.0% | x84.4
+round 46/3000: hunters win in  1.95 s | hiders   0.0% hunters 100.0% | x92.8
+round 47/3000: hunters win in  2.55 s | hiders   0.0% hunters 100.0% | x48.8
+round 48/3000: hunters win in  1.45 s | hiders   0.0% hunters 100.0% | x77.0
+round 49/3000: hunters win in  3.45 s | hiders   0.0% hunters 100.0% | x94.9
+round 50/3000: hunters win in  2.95 s | hiders   0.0% hunters 100.0% | x62.4
+round 51/3000: hunters win in  3.65 s | hiders   0.0% hunters 100.0% | x172.5
+round 52/3000: hunters win in  3.10 s | hiders   0.0% hunters 100.0% | x45.1
+round 53/3000: hunters win in  2.85 s | hiders   0.0% hunters 100.0% | x72.8
+round 54/3000: hunters win in 15.15 s | hiders   0.0% hunters 100.0% | x75.0
+round 55/3000: hunters win in  3.30 s | hiders   0.0% hunters 100.0% | x57.5
+round 56/3000: hunters win in 24.70 s | hiders   0.0% hunters 100.0% | x79.3
+round 57/3000: hunters win in  7.20 s | hiders   0.0% hunters 100.0% | x51.1
+round 58/3000: hunters win in 31.45 s | hiders   0.0% hunters 100.0% | x90.3
+round 59/3000: hunters win in  2.25 s | hiders   0.0% hunters 100.0% | x61.8
+round 60/3000: hunters win in  8.60 s | hiders   0.0% hunters 100.0% | x145.4
+  rounds 41-60: average survival 7.96 s
+  updated after round 60 in 0.18 s
+    hider  policy loss   -0.0125 | value loss       0.0094 | asymmetry policy   0.0541 value   0.0012
+  hider carried a block 31.5% of steps, 0.85 grabs per round, shielded 11.8% of steps
+round 61/3000: hunters win in  2.35 s | hiders   0.0% hunters 100.0% | x65.6
+round 62/3000: hunters win in  3.10 s | hiders   0.0% hunters 100.0% | x64.9
+round 63/3000: hunters win in  9.10 s | hiders   0.0% hunters 100.0% | x139.9
+round 64/3000: hunters win in 12.30 s | hiders   0.0% hunters 100.0% | x77.3
+round 65/3000: hunters win in  4.85 s | hiders   0.0% hunters 100.0% | x78.4
+round 66/3000: hunters win in  2.10 s | hiders   0.0% hunters 100.0% | x61.9
+round 67/3000: hunters win in  3.80 s | hiders   0.0% hunters 100.0% | x73.0
+round 68/3000: hunters win in 17.15 s | hiders   0.0% hunters 100.0% | x91.5
+round 69/3000: hunters win in  3.90 s | hiders   0.0% hunters 100.0% | x76.8
+round 70/3000: hunters win in  4.10 s | hiders   0.0% hunters 100.0% | x59.7
+round 71/3000: hunters win in 39.30 s | hiders   0.0% hunters 100.0% | x92.7
+round 72/3000: hunters win in  9.45 s | hiders   0.0% hunters 100.0% | x111.0
+round 73/3000: hunters win in 16.70 s | hiders   0.0% hunters 100.0% | x96.3
+round 74/3000: hunters win in  1.55 s | hiders   0.0% hunters 100.0% | x86.5
+round 75/3000: hunters win in 25.90 s | hiders   0.0% hunters 100.0% | x85.3
+round 76/3000: hunters win in  3.00 s | hiders   0.0% hunters 100.0% | x61.4
+round 77/3000: hunters win in  2.35 s | hiders   0.0% hunters 100.0% | x79.9
+round 78/3000: hunters win in  3.70 s | hiders   0.0% hunters 100.0% | x115.9
+round 79/3000: hunters win in  2.55 s | hiders   0.0% hunters 100.0% | x54.4
+round 80/3000: hunters win in  3.30 s | hiders   0.0% hunters 100.0% | x84.8
+  rounds 61-80: average survival 8.53 s
+  updated after round 80 in 0.18 s
+    hider  policy loss   -0.0281 | value loss       0.0058 | asymmetry policy   0.0259 value   0.0010
+  hider carried a block 16.1% of steps, 0.55 grabs per round, shielded 12.0% of steps
+round 81/3000: hunters win in  3.40 s | hiders   0.0% hunters 100.0% | x49.8
+round 82/3000: hunters win in 22.25 s | hiders   0.0% hunters 100.0% | x91.6
+round 83/3000: hunters win in 20.05 s | hiders   0.0% hunters 100.0% | x86.0
+round 84/3000: hunters win in 16.85 s | hiders   0.0% hunters 100.0% | x94.7
+round 85/3000: hunters win in 30.45 s | hiders   0.0% hunters 100.0% | x82.8
+round 86/3000: hunters win in 10.00 s | hiders   0.0% hunters 100.0% | x71.2
+round 87/3000: hunters win in  9.60 s | hiders   0.0% hunters 100.0% | x104.8
+round 88/3000: hunters win in  2.65 s | hiders   0.0% hunters 100.0% | x67.8
+round 89/3000: hunters win in  1.70 s | hiders   0.0% hunters 100.0% | x81.7
+round 90/3000: hunters win in  1.85 s | hiders   0.0% hunters 100.0% | x61.2
+round 91/3000: hunters win in  2.20 s | hiders   0.0% hunters 100.0% | x99.9
+round 92/3000: hunters win in  1.90 s | hiders   0.0% hunters 100.0% | x60.3
+round 93/3000: hunters win in  2.30 s | hiders   0.0% hunters 100.0% | x61.0
+round 94/3000: hunters win in  1.90 s | hiders   0.0% hunters 100.0% | x69.5
+round 95/3000: hunters win in  3.30 s | hiders   0.0% hunters 100.0% | x67.6
+round 96/3000: hunters win in 29.10 s | hiders   0.0% hunters 100.0% | x68.6
+round 97/3000: hunters win in  3.45 s | hiders   0.0% hunters 100.0% | x66.0
+round 98/3000: hunters win in  5.45 s | hiders   0.0% hunters 100.0% | x114.7
+round 99/3000: hunters win in 30.70 s | hiders   0.0% hunters 100.0% | x79.2
+round 100/3000: hunters win in  2.55 s | hiders   0.0% hunters 100.0% | x47.8
+  rounds 81-100: average survival 10.08 s
+  updated after round 100 in 0.21 s
+    hider  policy loss   -0.0284 | value loss       0.0064 | asymmetry policy   0.0269 value   0.0007
+  hider carried a block 13.9% of steps, 0.60 grabs per round, shielded 6.5% of steps
+round 101/3000: hunters win in  4.55 s | hiders   0.0% hunters 100.0% | x69.4
+round 102/3000: hunters win in 15.90 s | hiders   0.0% hunters 100.0% | x70.4
+round 103/3000: hunters win in 16.70 s | hiders   0.0% hunters 100.0% | x129.8
+round 104/3000: hunters win in  7.70 s | hiders   0.0% hunters 100.0% | x147.4
+round 105/3000: hunters win in  1.50 s | hiders   0.0% hunters 100.0% | x86.3
+round 106/3000: hunters win in 13.70 s | hiders   0.0% hunters 100.0% | x97.0
+round 107/3000: hunters win in 20.15 s | hiders   0.0% hunters 100.0% | x108.0
+round 108/3000: hunters win in  4.10 s | hiders   0.0% hunters 100.0% | x61.4
+round 109/3000: hunters win in  5.60 s | hiders   0.0% hunters 100.0% | x104.3
+round 110/3000: hunters win in 29.90 s | hiders   0.0% hunters 100.0% | x108.7
+round 111/3000: hunters win in  2.70 s | hiders   0.0% hunters 100.0% | x86.1
+round 112/3000: hunters win in  1.20 s | hiders   0.0% hunters 100.0% | x72.1
+round 113/3000: hunters win in  3.10 s | hiders   0.0% hunters 100.0% | x62.4
+round 114/3000: hunters win in 65.00 s | hiders   0.0% hunters 100.0% | x81.8
+round 115/3000: hunters win in  4.25 s | hiders   0.0% hunters 100.0% | x81.9
+round 116/3000: hunters win in 23.40 s | hiders   0.0% hunters 100.0% | x122.9
+round 117/3000: hunters win in  3.95 s | hiders   0.0% hunters 100.0% | x53.6
+round 118/3000: hunters win in  4.05 s | hiders   0.0% hunters 100.0% | x53.4
+round 119/3000: hunters win in  2.55 s | hiders   0.0% hunters 100.0% | x50.2
+round 120/3000: hunters win in 13.30 s | hiders   0.0% hunters 100.0% | x108.1
+  rounds 101-120: average survival 12.16 s
+  updated after round 120 in 0.25 s
+    hider  policy loss   -0.0285 | value loss       0.0221 | asymmetry policy   0.0284 value   0.0037
+  hider carried a block 34.6% of steps, 0.75 grabs per round, shielded 8.4% of steps
+round 121/3000: hunters win in 29.45 s | hiders   0.0% hunters 100.0% | x70.8
+round 122/3000: hunters win in  4.05 s | hiders   0.0% hunters 100.0% | x62.4
+round 123/3000: hunters win in  2.80 s | hiders   0.0% hunters 100.0% | x49.1
+round 124/3000: hunters win in 15.25 s | hiders   0.0% hunters 100.0% | x21.6
+round 125/3000: hunters win in  2.65 s | hiders   0.0% hunters 100.0% | x19.9
+round 126/3000: hunters win in  3.30 s | hiders   0.0% hunters 100.0% | x8.1
+round 127/3000: hunters win in  3.45 s | hiders   0.0% hunters 100.0% | x8.4
+round 128/3000: hunters win in  2.55 s | hiders   0.0% hunters 100.0% | x5.8
+round 129/3000: hunters win in  5.20 s | hiders   0.0% hunters 100.0% | x9.5
+round 130/3000: hunters win in 23.15 s | hiders   0.0% hunters 100.0% | x21.3
+round 131/3000: hunters win in  3.90 s | hiders   0.0% hunters 100.0% | x55.3
+round 132/3000: hunters win in  2.90 s | hiders   0.0% hunters 100.0% | x59.9
+round 133/3000: hunters win in  4.70 s | hiders   0.0% hunters 100.0% | x18.5
+round 134/3000: hunters win in  2.50 s | hiders   0.0% hunters 100.0% | x8.1
+round 135/3000: hunters win in  2.75 s | hiders   0.0% hunters 100.0% | x8.1
+round 136/3000: hunters win in  3.25 s | hiders   0.0% hunters 100.0% | x16.3
+round 137/3000: hunters win in  3.45 s | hiders   0.0% hunters 100.0% | x7.5
+round 138/3000: hunters win in 12.30 s | hiders   0.0% hunters 100.0% | x16.0
+round 139/3000: hunters win in  3.00 s | hiders   0.0% hunters 100.0% | x15.3
+round 140/3000: hunters win in  2.35 s | hiders   0.0% hunters 100.0% | x4.7
+  rounds 121-140: average survival 6.65 s
+  updated after round 140 in 0.14 s
+    hider  policy loss   -0.0508 | value loss       0.0095 | asymmetry policy   0.0173 value   0.0023
+  hider carried a block 34.2% of steps, 0.75 grabs per round, shielded 19.7% of steps
+round 141/3000: hunters win in 10.75 s | hiders   0.0% hunters 100.0% | x26.3
+round 142/3000: hunters win in  4.10 s | hiders   0.0% hunters 100.0% | x6.3
+round 143/3000: hunters win in 35.60 s | hiders   0.0% hunters 100.0% | x13.2
+round 144/3000: hunters win in  5.85 s | hiders   0.0% hunters 100.0% | x8.7
+round 145/3000: hunters win in 25.45 s | hiders   0.0% hunters 100.0% | x12.9
+round 146/3000: hunters win in  6.60 s | hiders   0.0% hunters 100.0% | x14.5
+round 147/3000: hunters win in  2.85 s | hiders   0.0% hunters 100.0% | x24.5
+round 148/3000: hunters win in  1.30 s | hiders   0.0% hunters 100.0% | x84.7
+round 149/3000: hunters win in  2.35 s | hiders   0.0% hunters 100.0% | x64.1
+round 150/3000: hunters win in 18.40 s | hiders   0.0% hunters 100.0% | x75.6
+round 151/3000: hunters win in  5.40 s | hiders   0.0% hunters 100.0% | x84.0
+round 152/3000: hunters win in  3.10 s | hiders   0.0% hunters 100.0% | x62.9
+round 153/3000: hunters win in 18.65 s | hiders   0.0% hunters 100.0% | x83.2
+round 154/3000: hunters win in  2.75 s | hiders   0.0% hunters 100.0% | x80.2
+round 155/3000: hunters win in  2.45 s | hiders   0.0% hunters 100.0% | x71.5
+round 156/3000: hunters win in  2.65 s | hiders   0.0% hunters 100.0% | x70.4
+round 157/3000: hunters win in  4.15 s | hiders   0.0% hunters 100.0% | x58.5
+round 158/3000: hunters win in  2.60 s | hiders   0.0% hunters 100.0% | x83.3
+round 159/3000: hunters win in  4.15 s | hiders   0.0% hunters 100.0% | x66.5
+round 160/3000: hunters win in  2.15 s | hiders   0.0% hunters 100.0% | x81.8
+  rounds 141-160: average survival 8.07 s
+  updated after round 160 in 0.17 s
+    hider  policy loss   -0.0317 | value loss       0.0057 | asymmetry policy   0.0192 value   0.0018
+  hider carried a block 21.9% of steps, 0.75 grabs per round, shielded 12.0% of steps
+round 161/3000: hunters win in  3.00 s | hiders   0.0% hunters 100.0% | x55.9
+round 162/3000: hunters win in  3.10 s | hiders   0.0% hunters 100.0% | x91.6
+round 163/3000: hunters win in  0.60 s | hiders   0.0% hunters 100.0% | x50.5
+round 164/3000: hunters win in  5.00 s | hiders   0.0% hunters 100.0% | x41.2
+round 165/3000: hunters win in 13.45 s | hiders   0.0% hunters 100.0% | x96.9
+round 166/3000: hunters win in  3.10 s | hiders   0.0% hunters 100.0% | x45.6
+round 167/3000: hunters win in  2.15 s | hiders   0.0% hunters 100.0% | x69.1
+round 168/3000: hunters win in 25.50 s | hiders   0.0% hunters 100.0% | x86.6
+round 169/3000: hunters win in  2.45 s | hiders   0.0% hunters 100.0% | x65.0
+round 170/3000: hunters win in  2.35 s | hiders   0.0% hunters 100.0% | x57.2
+round 171/3000: hunters win in  3.90 s | hiders   0.0% hunters 100.0% | x98.8
+round 172/3000: hunters win in 16.25 s | hiders   0.0% hunters 100.0% | x80.6
+round 173/3000: hunters win in  4.10 s | hiders   0.0% hunters 100.0% | x57.4
+round 174/3000: hunters win in  3.50 s | hiders   0.0% hunters 100.0% | x51.5
+round 175/3000: hunters win in  4.95 s | hiders   0.0% hunters 100.0% | x60.2
+round 176/3000: hunters win in  2.65 s | hiders   0.0% hunters 100.0% | x132.8
+round 177/3000: hunters win in  4.80 s | hiders   0.0% hunters 100.0% | x69.1
+round 178/3000: hunters win in 11.45 s | hiders   0.0% hunters 100.0% | x136.5
+round 179/3000: hunters win in  2.65 s | hiders   0.0% hunters 100.0% | x65.9
+round 180/3000: hunters win in  7.10 s | hiders   0.0% hunters 100.0% | x199.6
+  rounds 161-180: average survival 6.10 s
+  updated after round 180 in 0.13 s
+    hider  policy loss   -0.0342 | value loss       0.0203 | asymmetry policy   0.0223 value   0.0023
+  hider carried a block 41.2% of steps, 0.80 grabs per round, shielded 18.3% of steps
+round 181/3000: hunters win in  8.50 s | hiders   0.0% hunters 100.0% | x166.5
+round 182/3000: hunters win in 32.05 s | hiders   0.0% hunters 100.0% | x90.0
+round 183/3000: hunters win in  2.90 s | hiders   0.0% hunters 100.0% | x53.9
+round 184/3000: hunters win in  3.25 s | hiders   0.0% hunters 100.0% | x63.3
+round 185/3000: hunters win in  2.25 s | hiders   0.0% hunters 100.0% | x70.3
+round 186/3000: hunters win in 17.10 s | hiders   0.0% hunters 100.0% | x81.4
+round 187/3000: hunters win in  3.65 s | hiders   0.0% hunters 100.0% | x51.1
+round 188/3000: hunters win in 38.50 s | hiders   0.0% hunters 100.0% | x68.6
+round 189/3000: hunters win in  1.35 s | hiders   0.0% hunters 100.0% | x74.6
+round 190/3000: hunters win in  2.25 s | hiders   0.0% hunters 100.0% | x73.9
+round 191/3000: hunters win in 15.65 s | hiders   0.0% hunters 100.0% | x89.4
+round 192/3000: hunters win in  3.35 s | hiders   0.0% hunters 100.0% | x54.8
+round 193/3000: hunters win in 31.85 s | hiders   0.0% hunters 100.0% | x78.7
+round 194/3000: hunters win in 22.05 s | hiders   0.0% hunters 100.0% | x73.2
+round 195/3000: hunters win in  1.35 s | hiders   0.0% hunters 100.0% | x111.7
+round 196/3000: hunters win in  2.20 s | hiders   0.0% hunters 100.0% | x74.6
+round 197/3000: hunters win in  8.40 s | hiders   0.0% hunters 100.0% | x83.7
+round 198/3000: hunters win in  3.55 s | hiders   0.0% hunters 100.0% | x74.4
+round 199/3000: hunters win in  2.45 s | hiders   0.0% hunters 100.0% | x61.8
+round 200/3000: hunters win in 23.15 s | hiders   0.0% hunters 100.0% | x85.9
+  rounds 181-200: average survival 11.29 s
+  updated after round 200 in 0.24 s
+    hider  policy loss   -0.0109 | value loss       0.0056 | asymmetry policy   0.0167 value   0.0011
+  hider carried a block 11.4% of steps, 0.55 grabs per round, shielded 5.4% of steps
+round 201/3000: hunters win in  2.85 s | hiders   0.0% hunters 100.0% | x43.5
+round 202/3000: hunters win in  2.60 s | hiders   0.0% hunters 100.0% | x67.7
+round 203/3000: hunters win in  2.30 s | hiders   0.0% hunters 100.0% | x45.7
+round 204/3000: hunters win in  5.55 s | hiders   0.0% hunters 100.0% | x82.2
+round 205/3000: hunters win in  2.05 s | hiders   0.0% hunters 100.0% | x43.7
+round 206/3000: hunters win in  4.45 s | hiders   0.0% hunters 100.0% | x121.9
+round 207/3000: hunters win in  2.10 s | hiders   0.0% hunters 100.0% | x93.0
+round 208/3000: hunters win in 13.05 s | hiders   0.0% hunters 100.0% | x88.5
+round 209/3000: hunters win in  2.05 s | hiders   0.0% hunters 100.0% | x62.5
+round 210/3000: hunters win in 12.45 s | hiders   0.0% hunters 100.0% | x80.0
+round 211/3000: hunters win in 16.25 s | hiders   0.0% hunters 100.0% | x64.7
+round 212/3000: hunters win in  2.70 s | hiders   0.0% hunters 100.0% | x78.7
+round 213/3000: hunters win in  1.90 s | hiders   0.0% hunters 100.0% | x93.9
+round 214/3000: hunters win in 29.45 s | hiders   0.0% hunters 100.0% | x101.6
+round 215/3000: hunters win in  7.05 s | hiders   0.0% hunters 100.0% | x116.2
+round 216/3000: hunters win in  4.30 s | hiders   0.0% hunters 100.0% | x62.4
+round 217/3000: hunters win in  1.70 s | hiders   0.0% hunters 100.0% | x105.2
+round 218/3000: hunters win in  2.20 s | hiders   0.0% hunters 100.0% | x89.1
+round 219/3000: hunters win in 30.70 s | hiders   0.0% hunters 100.0% | x72.7
+round 220/3000: hunters win in  6.30 s | hiders   0.0% hunters 100.0% | x107.9
+  rounds 201-220: average survival 7.60 s
+  updated after round 220 in 0.18 s
+    hider  policy loss    0.0924 | value loss       0.0107 | asymmetry policy   0.0374 value   0.0011
+  hider carried a block 24.6% of steps, 0.60 grabs per round, shielded 7.7% of steps
+round 221/3000: hunters win in 23.90 s | hiders   0.0% hunters 100.0% | x72.3
+round 222/3000: hunters win in 27.25 s | hiders   0.0% hunters 100.0% | x70.7
+round 223/3000: hunters win in  9.35 s | hiders   0.0% hunters 100.0% | x57.3
+round 224/3000: hunters win in  2.00 s | hiders   0.0% hunters 100.0% | x76.5
+round 225/3000: hunters win in  2.40 s | hiders   0.0% hunters 100.0% | x67.2
+round 226/3000: hunters win in 56.50 s | hiders   0.0% hunters 100.0% | x72.2
+round 227/3000: hunters win in  2.45 s | hiders   0.0% hunters 100.0% | x69.4
+round 228/3000: hunters win in  1.45 s | hiders   0.0% hunters 100.0% | x92.3
+round 229/3000: hunters win in 28.55 s | hiders   0.0% hunters 100.0% | x80.1
+round 230/3000: hunters win in  2.25 s | hiders   0.0% hunters 100.0% | x67.7
+round 231/3000: hunters win in  2.15 s | hiders   0.0% hunters 100.0% | x67.8
+round 232/3000: hunters win in  2.45 s | hiders   0.0% hunters 100.0% | x72.2
+round 233/3000: hunters win in  3.15 s | hiders   0.0% hunters 100.0% | x102.2
+round 234/3000: hunters win in  4.35 s | hiders   0.0% hunters 100.0% | x81.2
+round 235/3000: hunters win in  2.25 s | hiders   0.0% hunters 100.0% | x63.1
+round 236/3000: hunters win in 21.45 s | hiders   0.0% hunters 100.0% | x107.3
+round 237/3000: hunters win in  2.10 s | hiders   0.0% hunters 100.0% | x66.5
+round 238/3000: hunters win in 17.05 s | hiders   0.0% hunters 100.0% | x89.0
+round 239/3000: hunters win in  3.20 s | hiders   0.0% hunters 100.0% | x48.8
+round 240/3000: hunters win in  2.80 s | hiders   0.0% hunters 100.0% | x73.8
+  rounds 221-240: average survival 10.85 s
+  updated after round 240 in 0.21 s
+    hider  policy loss   -0.0375 | value loss       0.0094 | asymmetry policy   0.0314 value   0.0011
+  hider carried a block 20.9% of steps, 0.75 grabs per round, shielded 5.9% of steps
+round 241/3000: hunters win in 28.90 s | hiders   0.0% hunters 100.0% | x81.1
+round 242/3000: hunters win in  2.75 s | hiders   0.0% hunters 100.0% | x72.3
+round 243/3000: hunters win in  1.90 s | hiders   0.0% hunters 100.0% | x61.7
+round 244/3000: hunters win in 31.50 s | hiders   0.0% hunters 100.0% | x97.7
+round 245/3000: hunters win in  3.40 s | hiders   0.0% hunters 100.0% | x89.7
+round 246/3000: hunters win in  2.80 s | hiders   0.0% hunters 100.0% | x45.1
+round 247/3000: hunters win in  2.95 s | hiders   0.0% hunters 100.0% | x73.0
+round 248/3000: hunters win in  6.95 s | hiders   0.0% hunters 100.0% | x142.3
+round 249/3000: hunters win in  1.45 s | hiders   0.0% hunters 100.0% | x73.6
+round 250/3000: hunters win in  3.75 s | hiders   0.0% hunters 100.0% | x43.3
+round 251/3000: hunters win in 10.90 s | hiders   0.0% hunters 100.0% | x177.1
+round 252/3000: hunters win in  5.15 s | hiders   0.0% hunters 100.0% | x103.2
+round 253/3000: hunters win in  2.05 s | hiders   0.0% hunters 100.0% | x62.6
+round 254/3000: hunters win in  5.15 s | hiders   0.0% hunters 100.0% | x105.8
+round 255/3000: hunters win in  1.85 s | hiders   0.0% hunters 100.0% | x94.1
+round 256/3000: hunters win in  4.80 s | hiders   0.0% hunters 100.0% | x102.6
+round 257/3000: hunters win in  3.10 s | hiders   0.0% hunters 100.0% | x48.9
+round 258/3000: hunters win in  2.60 s | hiders   0.0% hunters 100.0% | x64.8
+round 259/3000: hunters win in  2.20 s | hiders   0.0% hunters 100.0% | x61.7
+round 260/3000: hunters win in  7.90 s | hiders   0.0% hunters 100.0% | x63.0
+  rounds 241-260: average survival 6.60 s
+  updated after round 260 in 0.14 s
+    hider  policy loss   -0.0396 | value loss       0.0065 | asymmetry policy   0.0201 value   0.0009
+  hider carried a block 36.7% of steps, 0.75 grabs per round, shielded 17.2% of steps
+round 261/3000: hunters win in  2.00 s | hiders   0.0% hunters 100.0% | x63.3
+round 262/3000: hunters win in  2.95 s | hiders   0.0% hunters 100.0% | x51.0
+round 263/3000: hunters win in  1.45 s | hiders   0.0% hunters 100.0% | x71.1
+round 264/3000: hunters win in 19.30 s | hiders   0.0% hunters 100.0% | x82.9
+round 265/3000: hunters win in  2.50 s | hiders   0.0% hunters 100.0% | x72.1
+round 266/3000: hunters win in  2.90 s | hiders   0.0% hunters 100.0% | x89.6
+round 267/3000: hunters win in  4.60 s | hiders   0.0% hunters 100.0% | x133.4
+round 268/3000: hunters win in  3.45 s | hiders   0.0% hunters 100.0% | x48.0
+round 269/3000: hunters win in  3.15 s | hiders   0.0% hunters 100.0% | x57.7
+round 270/3000: hunters win in  5.05 s | hiders   0.0% hunters 100.0% | x98.3
+round 271/3000: hunters win in 17.70 s | hiders   0.0% hunters 100.0% | x79.1
+round 272/3000: hunters win in  3.00 s | hiders   0.0% hunters 100.0% | x51.4
+round 273/3000: hunters win in  3.05 s | hiders   0.0% hunters 100.0% | x58.2
+round 274/3000: hunters win in  4.75 s | hiders   0.0% hunters 100.0% | x75.5
+round 275/3000: hunters win in  2.10 s | hiders   0.0% hunters 100.0% | x57.4
+round 276/3000: hunters win in 39.10 s | hiders   0.0% hunters 100.0% | x159.1
+round 277/3000: hunters win in 21.65 s | hiders   0.0% hunters 100.0% | x55.2
+round 278/3000: hunters win in 29.15 s | hiders   0.0% hunters 100.0% | x110.3
+round 279/3000: hunters win in  2.05 s | hiders   0.0% hunters 100.0% | x70.8
+round 280/3000: hunters win in 14.45 s | hiders   0.0% hunters 100.0% | x94.6
+  rounds 261-280: average survival 9.22 s
+  updated after round 280 in 0.20 s
+    hider  policy loss   -0.0347 | value loss       0.0267 | asymmetry policy   0.0175 value   0.0024
+  hider carried a block 43.1% of steps, 0.90 grabs per round, shielded 31.5% of steps
+round 281/3000: hunters win in 29.35 s | hiders   0.0% hunters 100.0% | x90.9
+round 282/3000: hunters win in  2.80 s | hiders   0.0% hunters 100.0% | x52.9
+round 283/3000: hunters win in 14.55 s | hiders   0.0% hunters 100.0% | x83.7
+round 284/3000: hunters win in  3.05 s | hiders   0.0% hunters 100.0% | x63.2
+round 285/3000: hunters win in  3.85 s | hiders   0.0% hunters 100.0% | x109.7
+round 286/3000: hunters win in  2.90 s | hiders   0.0% hunters 100.0% | x51.7
+round 287/3000: hunters win in 17.15 s | hiders   0.0% hunters 100.0% | x90.2
+round 288/3000: hunters win in 27.45 s | hiders   0.0% hunters 100.0% | x90.1
+round 289/3000: hunters win in  4.35 s | hiders   0.0% hunters 100.0% | x113.8
+round 290/3000: hunters win in  2.90 s | hiders   0.0% hunters 100.0% | x155.7
+round 291/3000: hunters win in 34.65 s | hiders   0.0% hunters 100.0% | x100.7
+round 292/3000: hunters win in  5.05 s | hiders   0.0% hunters 100.0% | x59.4
+round 293/3000: hunters win in  2.75 s | hiders   0.0% hunters 100.0% | x54.4
+round 294/3000: hunters win in  2.70 s | hiders   0.0% hunters 100.0% | x67.1
+round 295/3000: hunters win in  7.45 s | hiders   0.0% hunters 100.0% | x86.7
+round 296/3000: hunters win in  2.30 s | hiders   0.0% hunters 100.0% | x57.6
+round 297/3000: hunters win in 19.00 s | hiders   0.0% hunters 100.0% | x54.7
+round 298/3000: hunters win in  6.65 s | hiders   0.0% hunters 100.0% | x129.0
+round 299/3000: hunters win in 20.45 s | hiders   0.0% hunters 100.0% | x84.3
+round 300/3000: hunters win in  2.35 s | hiders   0.0% hunters 100.0% | x74.8
+  rounds 281-300: average survival 10.59 s
+  updated after round 300 in 0.22 s
+    hider  policy loss   -0.0213 | value loss       0.0124 | asymmetry policy   0.0208 value   0.0011
+  hider carried a block 16.8% of steps, 0.75 grabs per round, shielded 13.7% of steps
+round 301/3000: hunters win in 11.85 s | hiders   0.0% hunters 100.0% | x149.8
+round 302/3000: hunters win in  4.60 s | hiders   0.0% hunters 100.0% | x55.3
+round 303/3000: hunters win in  5.15 s | hiders   0.0% hunters 100.0% | x72.5
+round 304/3000: hunters win in  1.95 s | hiders   0.0% hunters 100.0% | x59.4
+round 305/3000: hunters win in  3.10 s | hiders   0.0% hunters 100.0% | x54.5
+round 306/3000: hunters win in 29.05 s | hiders   0.0% hunters 100.0% | x88.0
+round 307/3000: hunters win in 40.85 s | hiders   0.0% hunters 100.0% | x87.6
+round 308/3000: hunters win in  4.60 s | hiders   0.0% hunters 100.0% | x112.6
+round 309/3000: hunters win in  3.10 s | hiders   0.0% hunters 100.0% | x58.4
+round 310/3000: hunters win in 21.90 s | hiders   0.0% hunters 100.0% | x63.5
+round 311/3000: hunters win in  2.15 s | hiders   0.0% hunters 100.0% | x66.4
+round 312/3000: hunters win in 58.45 s | hiders   0.0% hunters 100.0% | x70.0
+round 313/3000: hunters win in  2.00 s | hiders   0.0% hunters 100.0% | x68.8
+round 314/3000: hunters win in 54.10 s | hiders   0.0% hunters 100.0% | x73.7
+round 315/3000: hunters win in  2.40 s | hiders   0.0% hunters 100.0% | x51.2
+round 316/3000: hunters win in  2.55 s | hiders   0.0% hunters 100.0% | x80.9
+round 317/3000: hunters win in  3.10 s | hiders   0.0% hunters 100.0% | x66.9
+round 318/3000: hunters win in 13.65 s | hiders   0.0% hunters 100.0% | x104.4
+round 319/3000: hunters win in  2.30 s | hiders   0.0% hunters 100.0% | x113.5
+round 320/3000: hunters win in  1.30 s | hiders   0.0% hunters 100.0% | x73.3
+  rounds 301-320: average survival 13.41 s
+  updated after round 320 in 0.27 s
+    hider  policy loss   -0.0395 | value loss       0.0045 | asymmetry policy   0.0166 value   0.0010
+  hider carried a block 12.0% of steps, 0.75 grabs per round, shielded 4.9% of steps
+round 321/3000: hunters win in  6.25 s | hiders   0.0% hunters 100.0% | x122.3
+round 322/3000: hunters win in  3.05 s | hiders   0.0% hunters 100.0% | x61.5
+round 323/3000: hunters win in  4.10 s | hiders   0.0% hunters 100.0% | x130.7
+round 324/3000: hunters win in  4.95 s | hiders   0.0% hunters 100.0% | x41.0
+round 325/3000: hunters win in  2.50 s | hiders   0.0% hunters 100.0% | x43.2
+round 326/3000: hunters win in  1.60 s | hiders   0.0% hunters 100.0% | x92.7
+round 327/3000: hunters win in  3.35 s | hiders   0.0% hunters 100.0% | x59.3
+round 328/3000: hunters win in  6.65 s | hiders   0.0% hunters 100.0% | x199.1
+round 329/3000: hunters win in 27.10 s | hiders   0.0% hunters 100.0% | x88.5
+round 330/3000: hunters win in  3.70 s | hiders   0.0% hunters 100.0% | x54.7
+round 331/3000: hunters win in  1.40 s | hiders   0.0% hunters 100.0% | x59.0
+round 332/3000: hunters win in  2.50 s | hiders   0.0% hunters 100.0% | x72.7
+round 333/3000: hunters win in 21.85 s | hiders   0.0% hunters 100.0% | x83.8
+round 334/3000: hunters win in  2.55 s | hiders   0.0% hunters 100.0% | x54.6
+round 335/3000: hunters win in  2.10 s | hiders   0.0% hunters 100.0% | x62.4
+round 336/3000: hunters win in  2.55 s | hiders   0.0% hunters 100.0% | x81.4
+round 337/3000: hunters win in 53.30 s | hiders   0.0% hunters 100.0% | x74.2
+round 338/3000: hunters win in  4.80 s | hiders   0.0% hunters 100.0% | x87.6
+round 339/3000: hunters win in 49.95 s | hiders   0.0% hunters 100.0% | x66.8
+round 340/3000: hunters win in  3.00 s | hiders   0.0% hunters 100.0% | x80.1
+  rounds 321-340: average survival 10.36 s
+  updated after round 340 in 0.22 s
+    hider  policy loss   -0.0123 | value loss       0.0071 | asymmetry policy   0.0270 value   0.0014
+  hider carried a block 41.1% of steps, 0.85 grabs per round, shielded 7.2% of steps
+round 341/3000: hunters win in  4.65 s | hiders   0.0% hunters 100.0% | x125.3
+round 342/3000: hunters win in  4.30 s | hiders   0.0% hunters 100.0% | x85.6
+round 343/3000: hunters win in 16.70 s | hiders   0.0% hunters 100.0% | x99.7
+round 344/3000: hunters win in 41.25 s | hiders   0.0% hunters 100.0% | x63.3
+round 345/3000: hunters win in  2.45 s | hiders   0.0% hunters 100.0% | x51.0
+round 346/3000: hunters win in  3.40 s | hiders   0.0% hunters 100.0% | x73.2
+round 347/3000: hunters win in  3.10 s | hiders   0.0% hunters 100.0% | x55.4
+round 348/3000: hunters win in  2.85 s | hiders   0.0% hunters 100.0% | x61.7
+round 349/3000: hunters win in  3.80 s | hiders   0.0% hunters 100.0% | x53.3
+round 350/3000: hunters win in  3.05 s | hiders   0.0% hunters 100.0% | x81.6
+round 351/3000: hunters win in 41.25 s | hiders   0.0% hunters 100.0% | x70.8
+round 352/3000: hunters win in  2.10 s | hiders   0.0% hunters 100.0% | x70.8
+round 353/3000: hunters win in 15.65 s | hiders   0.0% hunters 100.0% | x60.4
+round 354/3000: hunters win in  2.60 s | hiders   0.0% hunters 100.0% | x51.7
+round 355/3000: hunters win in  2.15 s | hiders   0.0% hunters 100.0% | x60.7
+round 356/3000: hunters win in 15.60 s | hiders   0.0% hunters 100.0% | x91.9
+round 357/3000: hunters win in  3.50 s | hiders   0.0% hunters 100.0% | x68.8
+round 358/3000: hunters win in  2.75 s | hiders   0.0% hunters 100.0% | x76.7
+round 359/3000: hunters win in  2.00 s | hiders   0.0% hunters 100.0% | x62.8
+round 360/3000: hunters win in  2.45 s | hiders   0.0% hunters 100.0% | x80.1
+  rounds 341-360: average survival 8.78 s
+  updated after round 360 in 0.20 s
+    hider  policy loss   -0.0273 | value loss       0.0103 | asymmetry policy   0.0194 value   0.0019
+  hider carried a block 24.3% of steps, 0.75 grabs per round, shielded 16.2% of steps
+round 361/3000: hunters win in 28.05 s | hiders   0.0% hunters 100.0% | x68.0
+round 362/3000: hunters win in  2.95 s | hiders   0.0% hunters 100.0% | x41.9
+round 363/3000: hunters win in  5.55 s | hiders   0.0% hunters 100.0% | x66.8
+round 364/3000: hunters win in 90.30 s | hiders   0.0% hunters 100.0% | x69.0
+round 365/3000: hunters win in  8.25 s | hiders   0.0% hunters 100.0% | x92.1
+round 366/3000: hunters win in  3.00 s | hiders   0.0% hunters 100.0% | x59.2
+round 367/3000: hunters win in  4.25 s | hiders   0.0% hunters 100.0% | x134.2
+round 368/3000: hunters win in  2.35 s | hiders   0.0% hunters 100.0% | x72.4
+round 369/3000: hunters win in 15.45 s | hiders   0.0% hunters 100.0% | x82.2
+round 370/3000: hunters win in  2.20 s | hiders   0.0% hunters 100.0% | x60.7
+round 371/3000: hunters win in  4.85 s | hiders   0.0% hunters 100.0% | x104.5
+round 372/3000: hunters win in 14.25 s | hiders   0.0% hunters 100.0% | x91.1
+round 373/3000: hunters win in  2.85 s | hiders   0.0% hunters 100.0% | x61.7
+round 374/3000: hunters win in  1.45 s | hiders   0.0% hunters 100.0% | x84.9
+round 375/3000: hunters win in  2.70 s | hiders   0.0% hunters 100.0% | x80.5
+round 376/3000: hunters win in  2.75 s | hiders   0.0% hunters 100.0% | x60.3
+round 377/3000: hunters win in 26.90 s | hiders   0.0% hunters 100.0% | x85.9
+round 378/3000: hunters win in  3.15 s | hiders   0.0% hunters 100.0% | x87.4
+round 379/3000: hunters win in  3.80 s | hiders   0.0% hunters 100.0% | x67.9
+round 380/3000: hunters win in 57.25 s | hiders   0.0% hunters 100.0% | x64.1
+  rounds 361-380: average survival 14.11 s
+  updated after round 380 in 0.29 s
+    hider  policy loss   -0.0186 | value loss       0.0104 | asymmetry policy   0.0219 value   0.0014
+  hider carried a block 19.4% of steps, 0.75 grabs per round, shielded 10.8% of steps
+round 381/3000: hunters win in  1.95 s | hiders   0.0% hunters 100.0% | x56.0
+round 382/3000: hunters win in  2.90 s | hiders   0.0% hunters 100.0% | x49.4
+round 383/3000: hunters win in  3.15 s | hiders   0.0% hunters 100.0% | x86.8
+round 384/3000: hunters win in  2.70 s | hiders   0.0% hunters 100.0% | x55.4
+round 385/3000: hunters win in  4.50 s | hiders   0.0% hunters 100.0% | x142.8
+round 386/3000: hunters win in 10.70 s | hiders   0.0% hunters 100.0% | x45.3
+round 387/3000: hunters win in 19.05 s | hiders   0.0% hunters 100.0% | x92.3
+round 388/3000: hunters win in  5.00 s | hiders   0.0% hunters 100.0% | x127.0
+round 389/3000: hunters win in  7.50 s | hiders   0.0% hunters 100.0% | x105.0
+round 390/3000: hunters win in 18.10 s | hiders   0.0% hunters 100.0% | x75.5
+round 391/3000: hunters win in 21.20 s | hiders   0.0% hunters 100.0% | x124.8
+round 392/3000: hunters win in  2.75 s | hiders   0.0% hunters 100.0% | x51.1
+round 393/3000: hunters win in  4.10 s | hiders   0.0% hunters 100.0% | x55.1
+round 394/3000: hunters win in 17.65 s | hiders   0.0% hunters 100.0% | x70.0
+round 395/3000: hunters win in  2.85 s | hiders   0.0% hunters 100.0% | x93.9
+round 396/3000: hunters win in  4.50 s | hiders   0.0% hunters 100.0% | x65.0
+round 397/3000: hunters win in  2.30 s | hiders   0.0% hunters 100.0% | x63.7
+round 398/3000: hunters win in  2.85 s | hiders   0.0% hunters 100.0% | x53.5
+round 399/3000: hunters win in  4.85 s | hiders   0.0% hunters 100.0% | x67.1
+round 400/3000: hunters win in  5.00 s | hiders   0.0% hunters 100.0% | x44.1
+  rounds 381-400: average survival 7.18 s
+  updated after round 400 in 0.15 s
+    hider  policy loss   -0.0312 | value loss       0.0076 | asymmetry policy   0.0297 value   0.0011
+  hider carried a block 25.1% of steps, 0.70 grabs per round, shielded 19.7% of steps
+round 401/3000: hunters win in  6.00 s | hiders   0.0% hunters 100.0% | x50.4
+round 402/3000: hunters win in 61.65 s | hiders   0.0% hunters 100.0% | x110.9
+round 403/3000: hunters win in  4.95 s | hiders   0.0% hunters 100.0% | x60.8
+round 404/3000: hunters win in 12.20 s | hiders   0.0% hunters 100.0% | x69.1
+round 405/3000: hunters win in  3.40 s | hiders   0.0% hunters 100.0% | x63.8
+round 406/3000: hunters win in  3.30 s | hiders   0.0% hunters 100.0% | x66.3
+round 407/3000: hunters win in 19.95 s | hiders   0.0% hunters 100.0% | x78.7
+round 408/3000: hunters win in 10.45 s | hiders   0.0% hunters 100.0% | x126.9
+round 409/3000: hunters win in 40.05 s | hiders   0.0% hunters 100.0% | x77.7
+round 410/3000: hunters win in  2.35 s | hiders   0.0% hunters 100.0% | x77.1
+round 411/3000: hunters win in 28.65 s | hiders   0.0% hunters 100.0% | x64.1
+round 412/3000: hunters win in 49.25 s | hiders   0.0% hunters 100.0% | x69.7
+round 413/3000: hunters win in 19.95 s | hiders   0.0% hunters 100.0% | x73.0
+round 414/3000: hunters win in  5.05 s | hiders   0.0% hunters 100.0% | x70.3
+round 415/3000: hunters win in  5.75 s | hiders   0.0% hunters 100.0% | x81.5
+round 416/3000: hunters win in 12.85 s | hiders   0.0% hunters 100.0% | x92.9
+round 417/3000: hunters win in  6.70 s | hiders   0.0% hunters 100.0% | x121.6
+round 418/3000: hunters win in  2.55 s | hiders   0.0% hunters 100.0% | x62.8
+round 419/3000: hunters win in 19.35 s | hiders   0.0% hunters 100.0% | x182.3
+round 420/3000: hunters win in 19.25 s | hiders   0.0% hunters 100.0% | x80.3
+  rounds 401-420: average survival 16.68 s
+  updated after round 420 in 0.36 s
+    hider  policy loss   -0.0068 | value loss       0.0094 | asymmetry policy   0.0200 value   0.0007
+  hider carried a block 8.2% of steps, 0.45 grabs per round, shielded 5.5% of steps
+round 421/3000: hunters win in 51.65 s | hiders   0.0% hunters 100.0% | x73.5
+round 422/3000: hunters win in  2.50 s | hiders   0.0% hunters 100.0% | x114.3
+round 423/3000: hunters win in  3.10 s | hiders   0.0% hunters 100.0% | x93.9
+round 424/3000: hunters win in  3.45 s | hiders   0.0% hunters 100.0% | x64.9
+round 425/3000: hunters win in 25.25 s | hiders   0.0% hunters 100.0% | x102.7
+round 426/3000: hunters win in  2.80 s | hiders   0.0% hunters 100.0% | x53.3
+round 427/3000: hunters win in  2.20 s | hiders   0.0% hunters 100.0% | x63.3
+round 428/3000: hunters win in 25.05 s | hiders   0.0% hunters 100.0% | x87.6
+round 429/3000: hunters win in 23.90 s | hiders   0.0% hunters 100.0% | x72.4
+round 430/3000: hunters win in 56.05 s | hiders   0.0% hunters 100.0% | x173.4
+round 431/3000: hunters win in  5.65 s | hiders   0.0% hunters 100.0% | x154.8
+round 432/3000: hunters win in 17.35 s | hiders   0.0% hunters 100.0% | x89.7
+round 433/3000: hunters win in 39.90 s | hiders   0.0% hunters 100.0% | x90.0
+round 434/3000: hunters win in  3.30 s | hiders   0.0% hunters 100.0% | x66.9
+round 435/3000: hunters win in  1.85 s | hiders   0.0% hunters 100.0% | x66.4
+round 436/3000: hunters win in  3.05 s | hiders   0.0% hunters 100.0% | x54.4
+round 437/3000: hunters win in  1.30 s | hiders   0.0% hunters 100.0% | x68.0
+round 438/3000: hunters win in 23.30 s | hiders   0.0% hunters 100.0% | x87.9
+round 439/3000: hunters win in  2.20 s | hiders   0.0% hunters 100.0% | x65.2
+round 440/3000: hunters win in  3.30 s | hiders   0.0% hunters 100.0% | x86.2
+  rounds 421-440: average survival 14.86 s
+  updated after round 440 in 0.30 s
+    hider  policy loss    0.0056 | value loss       0.0130 | asymmetry policy   0.0286 value   0.0026
+  hider carried a block 25.8% of steps, 0.50 grabs per round, shielded 22.1% of steps
+round 441/3000: hunters win in  2.05 s | hiders   0.0% hunters 100.0% | x55.4
+round 442/3000: hunters win in  4.70 s | hiders   0.0% hunters 100.0% | x64.9
+round 443/3000: hunters win in  4.90 s | hiders   0.0% hunters 100.0% | x104.5
+round 444/3000: hunters win in 21.45 s | hiders   0.0% hunters 100.0% | x84.1
+round 445/3000: hunters win in 25.85 s | hiders   0.0% hunters 100.0% | x68.2
+round 446/3000: hunters win in  3.00 s | hiders   0.0% hunters 100.0% | x51.8
+round 447/3000: hunters win in  1.85 s | hiders   0.0% hunters 100.0% | x84.7
+round 448/3000: hunters win in  3.00 s | hiders   0.0% hunters 100.0% | x74.0
+round 449/3000: hunters win in  1.65 s | hiders   0.0% hunters 100.0% | x76.5
+round 450/3000: hunters win in  1.85 s | hiders   0.0% hunters 100.0% | x65.8
+round 451/3000: hunters win in  3.45 s | hiders   0.0% hunters 100.0% | x50.3
+round 452/3000: hunters win in  2.35 s | hiders   0.0% hunters 100.0% | x67.5
+round 453/3000: hunters win in  5.30 s | hiders   0.0% hunters 100.0% | x82.8
+round 454/3000: hunters win in  4.75 s | hiders   0.0% hunters 100.0% | x88.4
+round 455/3000: hunters win in  3.10 s | hiders   0.0% hunters 100.0% | x90.3
+round 456/3000: hunters win in  2.90 s | hiders   0.0% hunters 100.0% | x51.4
+round 457/3000: hunters win in  4.30 s | hiders   0.0% hunters 100.0% | x117.1
+round 458/3000: hunters win in  2.05 s | hiders   0.0% hunters 100.0% | x61.8
+round 459/3000: hunters win in  2.75 s | hiders   0.0% hunters 100.0% | x51.1
+round 460/3000: hunters win in  4.00 s | hiders   0.0% hunters 100.0% | x83.7
+  rounds 441-460: average survival 5.26 s
+  updated after round 460 in 0.13 s
+    hider  policy loss    0.0045 | value loss       0.0094 | asymmetry policy   0.0338 value   0.0018
+  hider carried a block 50.8% of steps, 0.85 grabs per round, shielded 18.0% of steps
+round 461/3000: hunters win in  4.40 s | hiders   0.0% hunters 100.0% | x56.4
+round 462/3000: hunters win in  2.90 s | hiders   0.0% hunters 100.0% | x58.6
+round 463/3000: hunters win in  1.85 s | hiders   0.0% hunters 100.0% | x94.6
+round 464/3000: hunters win in 34.25 s | hiders   0.0% hunters 100.0% | x81.1
+round 465/3000: hunters win in  1.90 s | hiders   0.0% hunters 100.0% | x85.8
+round 466/3000: hunters win in 30.90 s | hiders   0.0% hunters 100.0% | x105.1
+round 467/3000: hunters win in  2.65 s | hiders   0.0% hunters 100.0% | x54.9
+round 468/3000: hunters win in  3.00 s | hiders   0.0% hunters 100.0% | x46.0
+round 469/3000: hunters win in  2.10 s | hiders   0.0% hunters 100.0% | x59.6
+round 470/3000: hunters win in  2.35 s | hiders   0.0% hunters 100.0% | x64.9
+round 471/3000: hunters win in  3.05 s | hiders   0.0% hunters 100.0% | x45.7
+round 472/3000: hunters win in 27.90 s | hiders   0.0% hunters 100.0% | x60.7
+round 473/3000: hunters win in 19.70 s | hiders   0.0% hunters 100.0% | x101.7
+round 474/3000: hunters win in 14.60 s | hiders   0.0% hunters 100.0% | x83.5
+round 475/3000: hunters win in  3.35 s | hiders   0.0% hunters 100.0% | x60.2
+round 476/3000: hunters win in 17.40 s | hiders   0.0% hunters 100.0% | x89.0
+round 477/3000: hunters win in 13.45 s | hiders   0.0% hunters 100.0% | x99.6
+round 478/3000: hunters win in 30.80 s | hiders   0.0% hunters 100.0% | x121.1
+round 479/3000: hunters win in 21.35 s | hiders   0.0% hunters 100.0% | x103.0
+round 480/3000: hunters win in  8.75 s | hiders   0.0% hunters 100.0% | x162.3
+  rounds 461-480: average survival 12.33 s
+  updated after round 480 in 0.25 s
+    hider  policy loss   -0.0408 | value loss       0.0241 | asymmetry policy   0.0307 value   0.0024
+  hider carried a block 29.0% of steps, 0.60 grabs per round, shielded 27.5% of steps
+round 481/3000: hunters win in  3.10 s | hiders   0.0% hunters 100.0% | x86.2
+round 482/3000: hunters win in  2.70 s | hiders   0.0% hunters 100.0% | x60.2
+round 483/3000: hunters win in  2.95 s | hiders   0.0% hunters 100.0% | x61.1
+round 484/3000: hunters win in 30.60 s | hiders   0.0% hunters 100.0% | x67.5
+round 485/3000: hunters win in 28.25 s | hiders   0.0% hunters 100.0% | x119.2
+round 486/3000: hunters win in 12.95 s | hiders   0.0% hunters 100.0% | x100.6
+round 487/3000: hunters win in  2.50 s | hiders   0.0% hunters 100.0% | x49.5
+round 488/3000: hunters win in  2.25 s | hiders   0.0% hunters 100.0% | x68.3
+round 489/3000: hunters win in  2.65 s | hiders   0.0% hunters 100.0% | x67.5
+round 490/3000: hunters win in  3.50 s | hiders   0.0% hunters 100.0% | x63.4
+round 491/3000: hunters win in  2.90 s | hiders   0.0% hunters 100.0% | x64.9
+round 492/3000: hunters win in  6.55 s | hiders   0.0% hunters 100.0% | x63.8
+round 493/3000: hunters win in  5.60 s | hiders   0.0% hunters 100.0% | x72.6
+round 494/3000: hunters win in 43.45 s | hiders   0.0% hunters 100.0% | x79.8
+round 495/3000: hunters win in 20.50 s | hiders   0.0% hunters 100.0% | x147.7
+round 496/3000: hunters win in 31.50 s | hiders   0.0% hunters 100.0% | x79.0
+round 497/3000: hunters win in 22.75 s | hiders   0.0% hunters 100.0% | x77.0
+round 498/3000: hunters win in 17.05 s | hiders   0.0% hunters 100.0% | x76.5
+round 499/3000: hunters win in 24.50 s | hiders   0.0% hunters 100.0% | x64.9
+round 500/3000: hunters win in 25.50 s | hiders   0.0% hunters 100.0% | x146.8
+  rounds 481-500: average survival 14.59 s
+  updated after round 500 in 0.29 s
+    hider  policy loss   -0.0367 | value loss       0.0179 | asymmetry policy   0.0269 value   0.0019
+  hider carried a block 24.4% of steps, 0.55 grabs per round, shielded 23.8% of steps
+round 501/3000: hunters win in 12.50 s | hiders   0.0% hunters 100.0% | x104.8
+round 502/3000: hunters win in  5.45 s | hiders   0.0% hunters 100.0% | x170.5
+round 503/3000: hunters win in  2.25 s | hiders   0.0% hunters 100.0% | x73.9
+round 504/3000: hunters win in  2.35 s | hiders   0.0% hunters 100.0% | x63.1
+round 505/3000: hunters win in 26.05 s | hiders   0.0% hunters 100.0% | x77.4
+round 506/3000: hunters win in 20.25 s | hiders   0.0% hunters 100.0% | x73.0
+round 507/3000: hunters win in  2.80 s | hiders   0.0% hunters 100.0% | x50.7
+round 508/3000: hunters win in  2.45 s | hiders   0.0% hunters 100.0% | x66.6
+round 509/3000: hunters win in  2.50 s | hiders   0.0% hunters 100.0% | x47.5
+round 510/3000: hunters win in  2.90 s | hiders   0.0% hunters 100.0% | x49.8
+round 511/3000: hunters win in  3.25 s | hiders   0.0% hunters 100.0% | x62.2
+round 512/3000: hunters win in  3.10 s | hiders   0.0% hunters 100.0% | x65.3
+round 513/3000: hunters win in  4.75 s | hiders   0.0% hunters 100.0% | x55.7
+round 514/3000: hunters win in 22.05 s | hiders   0.0% hunters 100.0% | x79.5
+round 515/3000: hunters win in  2.75 s | hiders   0.0% hunters 100.0% | x52.0
+round 516/3000: hunters win in 15.30 s | hiders   0.0% hunters 100.0% | x81.2
+round 517/3000: hunters win in  2.05 s | hiders   0.0% hunters 100.0% | x68.4
+round 518/3000: hunters win in 12.45 s | hiders   0.0% hunters 100.0% | x91.9
+round 519/3000: hunters win in  3.20 s | hiders   0.0% hunters 100.0% | x44.9
+round 520/3000: hunters win in  4.35 s | hiders   0.0% hunters 100.0% | x58.3
+  rounds 501-520: average survival 7.64 s
+  updated after round 520 in 0.18 s
+    hider  policy loss    0.1101 | value loss       0.0077 | asymmetry policy   0.0361 value   0.0013
+  hider carried a block 18.3% of steps, 0.60 grabs per round, shielded 14.4% of steps
+round 521/3000: hunters win in 68.55 s | hiders   0.0% hunters 100.0% | x82.1
+round 522/3000: hunters win in  4.15 s | hiders   0.0% hunters 100.0% | x40.6
+round 523/3000: hunters win in  2.45 s | hiders   0.0% hunters 100.0% | x50.9
+round 524/3000: hunters win in 40.45 s | hiders   0.0% hunters 100.0% | x66.3
+round 525/3000: hunters win in  3.70 s | hiders   0.0% hunters 100.0% | x50.0
+round 526/3000: hunters win in  2.10 s | hiders   0.0% hunters 100.0% | x91.2
+round 527/3000: hunters win in  2.30 s | hiders   0.0% hunters 100.0% | x74.6
+round 528/3000: hunters win in  2.45 s | hiders   0.0% hunters 100.0% | x64.6
+round 529/3000: hunters win in  8.70 s | hiders   0.0% hunters 100.0% | x174.8
+round 530/3000: hunters win in 51.05 s | hiders   0.0% hunters 100.0% | x68.0
+round 531/3000: hunters win in  2.30 s | hiders   0.0% hunters 100.0% | x68.9
+round 532/3000: hunters win in  2.55 s | hiders   0.0% hunters 100.0% | x54.7
+round 533/3000: hunters win in  6.25 s | hiders   0.0% hunters 100.0% | x84.5
+round 534/3000: hunters win in 26.10 s | hiders   0.0% hunters 100.0% | x84.7
+round 535/3000: hunters win in  3.60 s | hiders   0.0% hunters 100.0% | x67.4
+round 536/3000: hunters win in  2.80 s | hiders   0.0% hunters 100.0% | x86.7
+round 537/3000: hunters win in 23.90 s | hiders   0.0% hunters 100.0% | x101.1
+round 538/3000: hunters win in 73.15 s | hiders   0.0% hunters 100.0% | x75.4
+round 539/3000: hunters win in  3.00 s | hiders   0.0% hunters 100.0% | x73.0
+round 540/3000: hunters win in  3.05 s | hiders   0.0% hunters 100.0% | x59.3
+  rounds 521-540: average survival 16.63 s
+  updated after round 540 in 0.35 s
+    hider  policy loss   -0.0352 | value loss       0.0194 | asymmetry policy   0.0283 value   0.0030
+  hider carried a block 28.3% of steps, 0.75 grabs per round, shielded 10.0% of steps
+round 541/3000: hunters win in 73.35 s | hiders   0.0% hunters 100.0% | x77.9
+round 542/3000: hunters win in  2.50 s | hiders   0.0% hunters 100.0% | x65.0
+round 543/3000: hunters win in  2.20 s | hiders   0.0% hunters 100.0% | x71.3
+round 544/3000: hunters win in  2.25 s | hiders   0.0% hunters 100.0% | x66.7
+round 545/3000: hunters win in 98.90 s | hiders   0.0% hunters 100.0% | x75.4
+round 546/3000: hunters win in  3.60 s | hiders   0.0% hunters 100.0% | x66.3
+round 547/3000: hunters win in  4.75 s | hiders   0.0% hunters 100.0% | x37.4
+round 548/3000: hunters win in  3.15 s | hiders   0.0% hunters 100.0% | x50.2
+round 549/3000: hunters win in  6.50 s | hiders   0.0% hunters 100.0% | x152.1
+round 550/3000: hunters win in 10.95 s | hiders   0.0% hunters 100.0% | x153.3
+round 551/3000: hunters win in  3.10 s | hiders   0.0% hunters 100.0% | x55.7
+round 552/3000: hunters win in  3.10 s | hiders   0.0% hunters 100.0% | x95.2
+round 553/3000: hunters win in  2.50 s | hiders   0.0% hunters 100.0% | x62.5
+round 554/3000: hunters win in 86.90 s | hiders   0.0% hunters 100.0% | x62.2
+round 555/3000: hunters win in  3.50 s | hiders   0.0% hunters 100.0% | x112.6
+round 556/3000: hunters win in  2.45 s | hiders   0.0% hunters 100.0% | x59.7
+round 557/3000: hunters win in  3.75 s | hiders   0.0% hunters 100.0% | x44.3
+round 558/3000: hunters win in  1.15 s | hiders   0.0% hunters 100.0% | x71.8
+round 559/3000: hunters win in 24.85 s | hiders   0.0% hunters 100.0% | x84.3
+round 560/3000: hunters win in 15.10 s | hiders   0.0% hunters 100.0% | x90.5
+  rounds 541-560: average survival 17.73 s
+  updated after round 560 in 0.38 s
+    hider  policy loss   -0.0349 | value loss       0.0194 | asymmetry policy   0.0208 value   0.0050
+  hider carried a block 28.8% of steps, 0.75 grabs per round, shielded 4.9% of steps
+round 561/3000: hunters win in  3.40 s | hiders   0.0% hunters 100.0% | x97.8
+round 562/3000: hunters win in  2.20 s | hiders   0.0% hunters 100.0% | x56.3
+round 563/3000: hunters win in  3.00 s | hiders   0.0% hunters 100.0% | x60.6
+round 564/3000: hunters win in  3.25 s | hiders   0.0% hunters 100.0% | x70.7
+round 565/3000: hunters win in 14.70 s | hiders   0.0% hunters 100.0% | x80.0
+round 566/3000: hunters win in 53.70 s | hiders   0.0% hunters 100.0% | x55.1
+round 567/3000: hunters win in  1.60 s | hiders   0.0% hunters 100.0% | x81.2
+round 568/3000: hunters win in 32.05 s | hiders   0.0% hunters 100.0% | x71.6
+round 569/3000: hunters win in 20.15 s | hiders   0.0% hunters 100.0% | x129.5
+round 570/3000: hunters win in  5.00 s | hiders   0.0% hunters 100.0% | x88.7
+round 571/3000: hunters win in  2.25 s | hiders   0.0% hunters 100.0% | x65.4
+round 572/3000: hunters win in 30.70 s | hiders   0.0% hunters 100.0% | x77.5
+round 573/3000: hunters win in 48.85 s | hiders   0.0% hunters 100.0% | x64.3
+round 574/3000: hunters win in  2.90 s | hiders   0.0% hunters 100.0% | x56.1
+round 575/3000: hunters win in  3.40 s | hiders   0.0% hunters 100.0% | x93.2
+round 576/3000: hunters win in  1.95 s | hiders   0.0% hunters 100.0% | x64.9
+round 577/3000: hunters win in 11.05 s | hiders   0.0% hunters 100.0% | x104.5
+round 578/3000: hunters win in  1.80 s | hiders   0.0% hunters 100.0% | x82.4
+round 579/3000: hunters win in  8.75 s | hiders   0.0% hunters 100.0% | x64.6
+round 580/3000: hunters win in 10.90 s | hiders   0.0% hunters 100.0% | x110.5
+  rounds 561-580: average survival 13.08 s
+  updated after round 580 in 0.27 s
+    hider  policy loss   -0.0064 | value loss       0.0093 | asymmetry policy   0.0249 value   0.0018
+  hider carried a block 12.5% of steps, 0.55 grabs per round, shielded 4.0% of steps
+round 581/3000: hunters win in 31.70 s | hiders   0.0% hunters 100.0% | x124.8
+round 582/3000: hunters win in 11.90 s | hiders   0.0% hunters 100.0% | x96.5
+round 583/3000: hunters win in  3.85 s | hiders   0.0% hunters 100.0% | x168.3
+round 584/3000: hunters win in  3.35 s | hiders   0.0% hunters 100.0% | x111.5
+round 585/3000: hunters win in  3.15 s | hiders   0.0% hunters 100.0% | x45.4
+round 586/3000: hunters win in  2.65 s | hiders   0.0% hunters 100.0% | x65.7
+round 587/3000: hunters win in 27.45 s | hiders   0.0% hunters 100.0% | x139.4
+round 588/3000: hunters win in  4.55 s | hiders   0.0% hunters 100.0% | x65.1
+round 589/3000: hunters win in  2.95 s | hiders   0.0% hunters 100.0% | x53.4
+round 590/3000: hunters win in  2.15 s | hiders   0.0% hunters 100.0% | x70.7
+round 591/3000: hunters win in  1.75 s | hiders   0.0% hunters 100.0% | x60.4
+round 592/3000: hunters win in 12.90 s | hiders   0.0% hunters 100.0% | x122.8
+round 593/3000: hunters win in 12.25 s | hiders   0.0% hunters 100.0% | x116.4
+round 594/3000: hunters win in  2.85 s | hiders   0.0% hunters 100.0% | x69.6
+round 595/3000: hunters win in 41.50 s | hiders   0.0% hunters 100.0% | x77.8
+round 596/3000: hunters win in  3.70 s | hiders   0.0% hunters 100.0% | x49.8
+round 597/3000: hunters win in  3.00 s | hiders   0.0% hunters 100.0% | x52.6
+round 598/3000: hunters win in  2.80 s | hiders   0.0% hunters 100.0% | x39.9
+round 599/3000: hunters win in  2.90 s | hiders   0.0% hunters 100.0% | x87.3
+round 600/3000: hunters win in 11.75 s | hiders   0.0% hunters 100.0% | x63.9
+  rounds 581-600: average survival 9.46 s
+  updated after round 600 in 0.20 s
+    hider  policy loss   -0.0281 | value loss       0.0115 | asymmetry policy   0.0243 value   0.0025
+  hider carried a block 23.8% of steps, 0.70 grabs per round, shielded 16.7% of steps
+round 601/3000: hunters win in  2.65 s | hiders   0.0% hunters 100.0% | x54.4
+round 602/3000: hunters win in  5.30 s | hiders   0.0% hunters 100.0% | x75.4
+round 603/3000: hunters win in 18.65 s | hiders   0.0% hunters 100.0% | x112.9
+round 604/3000: hunters win in 25.15 s | hiders   0.0% hunters 100.0% | x73.3
+round 605/3000: hunters win in  7.60 s | hiders   0.0% hunters 100.0% | x71.0
+round 606/3000: hunters win in 20.10 s | hiders   0.0% hunters 100.0% | x107.8
+round 607/3000: hunters win in  3.25 s | hiders   0.0% hunters 100.0% | x58.9
+round 608/3000: hunters win in  3.00 s | hiders   0.0% hunters 100.0% | x61.4
+round 609/3000: hunters win in  2.85 s | hiders   0.0% hunters 100.0% | x55.4
+round 610/3000: hunters win in  2.90 s | hiders   0.0% hunters 100.0% | x57.6
+round 611/3000: hunters win in  2.60 s | hiders   0.0% hunters 100.0% | x46.6
+round 612/3000: hunters win in  2.50 s | hiders   0.0% hunters 100.0% | x45.6
+round 613/3000: hunters win in 19.90 s | hiders   0.0% hunters 100.0% | x69.8
+round 614/3000: hunters win in  1.95 s | hiders   0.0% hunters 100.0% | x61.1
+round 615/3000: hunters win in  2.00 s | hiders   0.0% hunters 100.0% | x66.0
+round 616/3000: hunters win in  2.05 s | hiders   0.0% hunters 100.0% | x56.4
+round 617/3000: hunters win in  5.55 s | hiders   0.0% hunters 100.0% | x84.6
+round 618/3000: hunters win in  2.70 s | hiders   0.0% hunters 100.0% | x46.4
+round 619/3000: hunters win in 16.90 s | hiders   0.0% hunters 100.0% | x103.3
+round 620/3000: hunters win in 20.90 s | hiders   0.0% hunters 100.0% | x94.6
+  rounds 601-620: average survival 8.43 s
+  updated after round 620 in 0.16 s
+    hider  policy loss   -0.0279 | value loss       0.0186 | asymmetry policy   0.0288 value   0.0037
+  hider carried a block 34.2% of steps, 0.75 grabs per round, shielded 15.3% of steps
+round 621/3000: hunters win in 27.30 s | hiders   0.0% hunters 100.0% | x51.7
+round 622/3000: hunters win in 49.35 s | hiders   0.0% hunters 100.0% | x76.8
+round 623/3000: hunters win in  2.55 s | hiders   0.0% hunters 100.0% | x53.2
+round 624/3000: hunters win in  4.85 s | hiders   0.0% hunters 100.0% | x101.1
+round 625/3000: hunters win in  4.25 s | hiders   0.0% hunters 100.0% | x83.0
+round 626/3000: hunters win in 29.90 s | hiders   0.0% hunters 100.0% | x83.9
+round 627/3000: hunters win in  2.65 s | hiders   0.0% hunters 100.0% | x65.9
+round 628/3000: hunters win in 93.45 s | hiders   0.0% hunters 100.0% | x61.1
+round 629/3000: hunters win in 15.45 s | hiders   0.0% hunters 100.0% | x108.6
+round 630/3000: hunters win in 31.15 s | hiders   0.0% hunters 100.0% | x83.7
+round 631/3000: hunters win in  7.75 s | hiders   0.0% hunters 100.0% | x72.8
+round 632/3000: hunters win in 18.10 s | hiders   0.0% hunters 100.0% | x97.8
+round 633/3000: hunters win in 14.45 s | hiders   0.0% hunters 100.0% | x76.8
+round 634/3000: hunters win in  3.55 s | hiders   0.0% hunters 100.0% | x153.4
+round 635/3000: hunters win in  3.25 s | hiders   0.0% hunters 100.0% | x51.3
+round 636/3000: hunters win in  2.65 s | hiders   0.0% hunters 100.0% | x66.5
+round 637/3000: hiders win  in 100.00 s | hiders   0.2% hunters  99.8% | x84.4
+round 638/3000: hunters win in  1.95 s | hiders   0.2% hunters  99.8% | x57.0
+round 639/3000: hunters win in  2.70 s | hiders   0.2% hunters  99.8% | x68.3
+round 640/3000: hunters win in  4.75 s | hiders   0.2% hunters  99.8% | x43.4
+  rounds 621-640: average survival 21.00 s
+  updated after round 640 in 0.47 s
+    hider  policy loss    0.0135 | value loss       0.0145 | asymmetry policy   0.0189 value   0.0045
+  hider carried a block 36.1% of steps, 0.55 grabs per round, shielded 10.1% of steps
+round 641/3000: hunters win in 32.25 s | hiders   0.2% hunters  99.8% | x68.1
+round 642/3000: hunters win in 26.65 s | hiders   0.2% hunters  99.8% | x65.0
+round 643/3000: hunters win in  1.85 s | hiders   0.2% hunters  99.8% | x60.8
+round 644/3000: hunters win in 16.10 s | hiders   0.2% hunters  99.8% | x117.5
+round 645/3000: hunters win in 14.25 s | hiders   0.2% hunters  99.8% | x77.9
+round 646/3000: hunters win in 50.50 s | hiders   0.2% hunters  99.8% | x58.4
+round 647/3000: hunters win in  3.95 s | hiders   0.2% hunters  99.8% | x46.9
+round 648/3000: hunters win in  5.60 s | hiders   0.2% hunters  99.8% | x53.9
+round 649/3000: hunters win in 39.05 s | hiders   0.2% hunters  99.8% | x144.4
+round 650/3000: hunters win in  5.10 s | hiders   0.2% hunters  99.8% | x42.7
+round 651/3000: hiders win  in 100.00 s | hiders   0.3% hunters  99.7% | x81.9
+round 652/3000: hunters win in 19.10 s | hiders   0.3% hunters  99.7% | x94.0
+round 653/3000: hunters win in  2.05 s | hiders   0.3% hunters  99.7% | x52.8
+round 654/3000: hunters win in  1.60 s | hiders   0.3% hunters  99.7% | x70.7
+round 655/3000: hunters win in  8.45 s | hiders   0.3% hunters  99.7% | x113.5
+round 656/3000: hunters win in 27.70 s | hiders   0.3% hunters  99.7% | x107.6
+round 657/3000: hunters win in  5.60 s | hiders   0.3% hunters  99.7% | x52.8
+round 658/3000: hunters win in  2.40 s | hiders   0.3% hunters  99.7% | x55.9
+round 659/3000: hunters win in 28.65 s | hiders   0.3% hunters  99.7% | x72.4
+round 660/3000: hunters win in 80.60 s | hiders   0.3% hunters  99.7% | x65.7
+  rounds 641-660: average survival 23.57 s
+  updated after round 660 in 0.21 s
+    hider  policy loss   -0.0265 | value loss       0.0256 | asymmetry policy   0.0206 value   0.0046
+  hider carried a block 45.1% of steps, 0.65 grabs per round, shielded 6.5% of steps
+round 661/3000: hunters win in  3.55 s | hiders   0.3% hunters  99.7% | x102.8
+round 662/3000: hunters win in  3.60 s | hiders   0.3% hunters  99.7% | x138.5
+round 663/3000: hunters win in  2.00 s | hiders   0.3% hunters  99.7% | x111.1
+round 664/3000: hiders win  in 100.00 s | hiders   0.5% hunters  99.5% | x166.4
+round 665/3000: hunters win in  2.65 s | hiders   0.5% hunters  99.5% | x150.9
+round 666/3000: hunters win in  1.95 s | hiders   0.5% hunters  99.5% | x143.5
+round 667/3000: hunters win in 21.50 s | hiders   0.4% hunters  99.6% | x167.2
+round 668/3000: hunters win in  3.45 s | hiders   0.4% hunters  99.6% | x230.9
+round 669/3000: hunters win in 38.70 s | hiders   0.4% hunters  99.6% | x192.9
+round 670/3000: hunters win in  4.20 s | hiders   0.4% hunters  99.6% | x91.0
+round 671/3000: hunters win in 28.45 s | hiders   0.4% hunters  99.6% | x66.7
+round 672/3000: hunters win in  4.00 s | hiders   0.4% hunters  99.6% | x130.8
+round 673/3000: hunters win in  2.30 s | hiders   0.4% hunters  99.6% | x137.1
+round 674/3000: hunters win in 30.90 s | hiders   0.4% hunters  99.6% | x179.3
+round 675/3000: hunters win in  8.45 s | hiders   0.4% hunters  99.6% | x176.6
+round 676/3000: hunters win in  3.05 s | hiders   0.4% hunters  99.6% | x127.4
+round 677/3000: hunters win in 28.70 s | hiders   0.4% hunters  99.6% | x222.3
+round 678/3000: hunters win in  9.85 s | hiders   0.4% hunters  99.6% | x374.9
+round 679/3000: hunters win in 30.50 s | hiders   0.4% hunters  99.6% | x208.4
+round 680/3000: hunters win in  2.50 s | hiders   0.4% hunters  99.6% | x163.1
+  rounds 661-680: average survival 16.52 s
+  updated after round 680 in 0.14 s
+    hider  policy loss   -0.0297 | value loss       0.0202 | asymmetry policy   0.0148 value   0.0031
+  hider carried a block 25.1% of steps, 0.65 grabs per round, shielded 4.7% of steps
+round 681/3000: hunters win in  3.25 s | hiders   0.4% hunters  99.6% | x118.8
+round 682/3000: hunters win in  2.30 s | hiders   0.4% hunters  99.6% | x138.5
+round 683/3000: hunters win in  4.35 s | hiders   0.4% hunters  99.6% | x121.1
+round 684/3000: hunters win in  4.70 s | hiders   0.4% hunters  99.6% | x100.4
+round 685/3000: hunters win in 34.50 s | hiders   0.4% hunters  99.6% | x175.3
+round 686/3000: hunters win in  2.70 s | hiders   0.4% hunters  99.6% | x170.7
+round 687/3000: hunters win in  2.85 s | hiders   0.4% hunters  99.6% | x165.1
+round 688/3000: hunters win in 52.70 s | hiders   0.4% hunters  99.6% | x190.3
+round 689/3000: hunters win in  6.25 s | hiders   0.4% hunters  99.6% | x187.5
+round 690/3000: hunters win in  4.05 s | hiders   0.4% hunters  99.6% | x92.7
+round 691/3000: hunters win in  4.00 s | hiders   0.4% hunters  99.6% | x122.8
+round 692/3000: hunters win in  4.65 s | hiders   0.4% hunters  99.6% | x130.7
+round 693/3000: hunters win in  2.15 s | hiders   0.4% hunters  99.6% | x117.1
+round 694/3000: hunters win in 28.45 s | hiders   0.4% hunters  99.6% | x206.5
+round 695/3000: hunters win in  2.55 s | hiders   0.4% hunters  99.6% | x91.5
+round 696/3000: hunters win in  2.20 s | hiders   0.4% hunters  99.6% | x129.3
+round 697/3000: hunters win in  3.30 s | hiders   0.4% hunters  99.6% | x109.2
+round 698/3000: hunters win in  3.20 s | hiders   0.4% hunters  99.6% | x125.2
+round 699/3000: hunters win in 12.70 s | hiders   0.4% hunters  99.6% | x235.6
+round 700/3000: hunters win in 10.90 s | hiders   0.4% hunters  99.6% | x281.0
+  rounds 681-700: average survival 9.59 s
+  updated after round 700 in 0.09 s
+    hider  policy loss   -0.0395 | value loss       0.0094 | asymmetry policy   0.0151 value   0.0037
+  hider carried a block 24.1% of steps, 0.75 grabs per round, shielded 12.2% of steps
+round 701/3000: hunters win in 21.65 s | hiders   0.4% hunters  99.6% | x185.6
+round 702/3000: hunters win in 45.25 s | hiders   0.4% hunters  99.6% | x228.1
+round 703/3000: hunters win in  4.85 s | hiders   0.4% hunters  99.6% | x284.0
+round 704/3000: hunters win in  2.95 s | hiders   0.4% hunters  99.6% | x107.8
+round 705/3000: hunters win in  3.45 s | hiders   0.4% hunters  99.6% | x97.4
+round 706/3000: hunters win in 35.90 s | hiders   0.4% hunters  99.6% | x133.1
+round 707/3000: hunters win in  3.45 s | hiders   0.4% hunters  99.6% | x175.3
+round 708/3000: hunters win in  6.30 s | hiders   0.4% hunters  99.6% | x123.4
+round 709/3000: hunters win in 61.20 s | hiders   0.4% hunters  99.6% | x125.7
+round 710/3000: hunters win in  4.00 s | hiders   0.4% hunters  99.6% | x196.4
+round 711/3000: hunters win in  7.10 s | hiders   0.4% hunters  99.6% | x115.0
+round 712/3000: hunters win in 11.80 s | hiders   0.4% hunters  99.6% | x196.4
+round 713/3000: hiders win  in 100.00 s | hiders   0.6% hunters  99.4% | x210.4
+round 714/3000: hunters win in  3.05 s | hiders   0.6% hunters  99.4% | x29.8
+round 715/3000: hunters win in 17.20 s | hiders   0.6% hunters  99.4% | x31.7
+round 716/3000: hunters win in 29.25 s | hiders   0.6% hunters  99.4% | x86.8
+round 717/3000: hunters win in 54.25 s | hiders   0.6% hunters  99.4% | x48.0
+round 718/3000: hunters win in 17.10 s | hiders   0.6% hunters  99.4% | x101.7
+round 719/3000: hunters win in  4.70 s | hiders   0.6% hunters  99.4% | x73.8
+round 720/3000: hunters win in 18.10 s | hiders   0.6% hunters  99.4% | x115.8
+  rounds 701-720: average survival 22.58 s
+  updated after round 720 in 0.47 s
+    hider  policy loss   -0.0326 | value loss       0.0186 | asymmetry policy   0.0202 value   0.0040
+  hider carried a block 51.9% of steps, 0.75 grabs per round, shielded 10.4% of steps
+round 721/3000: hunters win in  3.55 s | hiders   0.6% hunters  99.4% | x65.7
+round 722/3000: hunters win in 30.65 s | hiders   0.6% hunters  99.4% | x81.3
+round 723/3000: hunters win in 27.50 s | hiders   0.6% hunters  99.4% | x96.4
+round 724/3000: hunters win in  2.20 s | hiders   0.6% hunters  99.4% | x42.2
+round 725/3000: hunters win in 38.35 s | hiders   0.6% hunters  99.4% | x52.7
+round 726/3000: hunters win in  2.50 s | hiders   0.6% hunters  99.4% | x37.4
+round 727/3000: hunters win in 17.70 s | hiders   0.6% hunters  99.4% | x77.8
+round 728/3000: hunters win in 53.70 s | hiders   0.5% hunters  99.5% | x78.8
+round 729/3000: hunters win in 14.90 s | hiders   0.5% hunters  99.5% | x87.3
+round 730/3000: hunters win in  3.70 s | hiders   0.5% hunters  99.5% | x45.4
+round 731/3000: hunters win in  5.50 s | hiders   0.5% hunters  99.5% | x110.3
+round 732/3000: hunters win in 47.85 s | hiders   0.5% hunters  99.5% | x71.9
+round 733/3000: hunters win in  2.55 s | hiders   0.5% hunters  99.5% | x76.7
+round 734/3000: hunters win in 65.30 s | hiders   0.5% hunters  99.5% | x51.1
+round 735/3000: hunters win in  2.50 s | hiders   0.5% hunters  99.5% | x32.2
+round 736/3000: hunters win in  3.90 s | hiders   0.5% hunters  99.5% | x42.9
+round 737/3000: hunters win in 38.30 s | hiders   0.5% hunters  99.5% | x45.5
+round 738/3000: hunters win in 55.75 s | hiders   0.5% hunters  99.5% | x0.1
+round 739/3000: hunters win in 11.10 s | hiders   0.5% hunters  99.5% | x0.0
+round 740/3000: hunters win in  3.20 s | hiders   0.5% hunters  99.5% | x65.5
+  rounds 721-740: average survival 21.53 s
+  updated after round 740 in 0.26 s
+    hider  policy loss   -0.0131 | value loss       0.0137 | asymmetry policy   0.0130 value   0.0023
+  hider carried a block 16.9% of steps, 0.40 grabs per round, shielded 16.7% of steps
+round 741/3000: hunters win in  1.05 s | hiders   0.5% hunters  99.5% | x99.5
+round 742/3000: hunters win in  3.10 s | hiders   0.5% hunters  99.5% | x182.2
+round 743/3000: hunters win in  3.10 s | hiders   0.5% hunters  99.5% | x124.5
+round 744/3000: hunters win in  3.25 s | hiders   0.5% hunters  99.5% | x122.8
+round 745/3000: hunters win in 16.30 s | hiders   0.5% hunters  99.5% | x240.1
+round 746/3000: hunters win in  9.95 s | hiders   0.5% hunters  99.5% | x153.6
+round 747/3000: hunters win in 22.10 s | hiders   0.5% hunters  99.5% | x189.9
+round 748/3000: hunters win in 16.50 s | hiders   0.5% hunters  99.5% | x209.6
+round 749/3000: hunters win in  1.95 s | hiders   0.5% hunters  99.5% | x107.2
+round 750/3000: hunters win in 39.25 s | hiders   0.5% hunters  99.5% | x157.3
+round 751/3000: hunters win in 13.90 s | hiders   0.5% hunters  99.5% | x310.1
+round 752/3000: hunters win in  2.85 s | hiders   0.5% hunters  99.5% | x109.5
+round 753/3000: hunters win in  3.15 s | hiders   0.5% hunters  99.5% | x102.0
+round 754/3000: hunters win in  2.50 s | hiders   0.5% hunters  99.5% | x120.4
+round 755/3000: hunters win in  2.55 s | hiders   0.5% hunters  99.5% | x151.6
+round 756/3000: hunters win in  2.40 s | hiders   0.5% hunters  99.5% | x93.5
+round 757/3000: hunters win in  3.05 s | hiders   0.5% hunters  99.5% | x97.5
+round 758/3000: hunters win in  4.35 s | hiders   0.5% hunters  99.5% | x114.3
+round 759/3000: hunters win in  5.15 s | hiders   0.5% hunters  99.5% | x121.3
+round 760/3000: hunters win in  1.60 s | hiders   0.5% hunters  99.5% | x108.5
+  rounds 741-760: average survival 7.90 s
+  updated after round 760 in 0.09 s
+    hider  policy loss   -0.0344 | value loss       0.0134 | asymmetry policy   0.0147 value   0.0047
+  hider carried a block 28.8% of steps, 0.70 grabs per round, shielded 13.5% of steps
+round 761/3000: hunters win in 23.90 s | hiders   0.5% hunters  99.5% | x173.4
+round 762/3000: hunters win in  3.05 s | hiders   0.5% hunters  99.5% | x93.1
+round 763/3000: hunters win in 16.40 s | hiders   0.5% hunters  99.5% | x142.9
+round 764/3000: hunters win in  2.35 s | hiders   0.5% hunters  99.5% | x143.2
+round 765/3000: hunters win in  2.55 s | hiders   0.5% hunters  99.5% | x119.0
+round 766/3000: hiders win  in 100.00 s | hiders   0.7% hunters  99.3% | x179.7
+round 767/3000: hunters win in  3.35 s | hiders   0.7% hunters  99.3% | x97.3
+round 768/3000: hunters win in  3.80 s | hiders   0.7% hunters  99.3% | x83.0
+round 769/3000: hunters win in  2.15 s | hiders   0.7% hunters  99.3% | x165.3
+round 770/3000: hunters win in  2.90 s | hiders   0.6% hunters  99.4% | x59.7
+round 771/3000: hunters win in  3.40 s | hiders   0.6% hunters  99.4% | x90.0
+round 772/3000: hunters win in  2.80 s | hiders   0.6% hunters  99.4% | x159.0
+round 773/3000: hunters win in 40.45 s | hiders   0.6% hunters  99.4% | x147.6
+round 774/3000: hunters win in  4.70 s | hiders   0.6% hunters  99.4% | x83.6
+round 775/3000: hunters win in 22.50 s | hiders   0.6% hunters  99.4% | x63.6
+round 776/3000: hunters win in 42.10 s | hiders   0.6% hunters  99.4% | x73.9
+round 777/3000: hunters win in  1.95 s | hiders   0.6% hunters  99.4% | x88.9
+round 778/3000: hunters win in  2.95 s | hiders   0.6% hunters  99.4% | x68.6
+round 779/3000: hunters win in  3.15 s | hiders   0.6% hunters  99.4% | x72.3
+round 780/3000: hunters win in 37.85 s | hiders   0.6% hunters  99.4% | x62.1
+  rounds 761-780: average survival 16.12 s

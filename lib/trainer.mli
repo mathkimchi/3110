@@ -81,6 +81,7 @@ val play_ppo :
   ?on_step:(Game.t -> Game.outcome -> unit) ->
   ?shield:float ->
   ?detour:float ->
+  ?carry:float ->
   ?jitter:float ->
   ?path_shaping:float ->
   ?repeat:int ->
@@ -103,7 +104,9 @@ val play_ppo :
     (default [0.]: none) adds [detour *. min 1 (forced_detour w /. detour_scale)]
     to that factor for the world [w] after the step: the hider is paid for
     the detours its blocks force on the hunter, in full from a detour of
-    [detour_scale] or a hunter cut off. If [jitter] (default
+    [detour_scale] or a hunter cut off. And [carry] (default [0.]: none)
+    adds [carry] to it when a hider is carrying a block after the step, so
+    the hider is paid for holding one. If [jitter] (default
     [0.]: off) is positive, each PPO side also loses
     [jitter_penalty ~coef:jitter] of its last three moves on every step it
     decides in, the catching step included. If [path_shaping] (default
