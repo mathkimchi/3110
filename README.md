@@ -48,7 +48,11 @@ are trained on the block map (see "How the game evolved" below), and
 `models/blocks-waypoint.txt` also sees the walls and the shortest path to its
 opponent, so its hunter goes around walls. `models/blocks-smooth.txt` is
 the same trained further to move smoothly and to stop hovering next to the
-hider (see below); it is the best opponent so far. The menu
+hider (see below); it is the best opponent so far. The menu calls these
+five "Lv 1: First AI (classic)", "Lv 2: Runner", "Lv 3: Speed control",
+"Lv 4: Pathfinder" and "Lv 5: Smartest (newest)", from the oldest and
+least trained to the newest, after "Greedy (no training)"; any other model
+file is listed after them by its file name. The menu
 lists only the files directly in `models/`; the models and checkpoints the
 showcase plays are in `models/history/`. Models
 from before blocks (V1, 4 inputs) cannot see blocks or grab, which is why
@@ -247,6 +251,9 @@ and under the rules it trained with, with a caption saying what changed:
 first the classic map learned from scratch (checkpoints after 0, 250 and
 2000 rounds), then each stage of the block map, up to the hunter learning
 to find its way around walls.
+
+Open it from the game's menu with "Watch the AI learn (W)" (M goes back
+to the menu), or on its own:
 
 ```sh
 dune exec bin/showcase.exe

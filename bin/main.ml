@@ -143,17 +143,14 @@ let game_of (c : Menu.choices) model =
   Game.init ~time_limit:c.time world strategies
 
 (* [session sprites c] shows the menu starting from [c], then plays the round
-   it picks; M comes back here with the same picks *)
+   it picks or the showcase; M comes back here with the same picks *)
 let rec session sprites c =
   match Menu.run sprites c with
   | None -> ()
-  | Some (c, model) ->
+  | Some (Menu.Showcase c) -> if Showcase.run sprites then session sprites c
+  | Some (Menu.Play (c, model)) ->
       let g = game_of c model in
-      let name =
-        match c.ai with
-        | None -> "Greedy"
-        | Some f -> Filename.remove_extension (Filename.basename f)
-      in
+      let name = Menu.opponent_name c.ai in
       let round =
         Over.
           {

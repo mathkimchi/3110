@@ -1659,6 +1659,23 @@ let menu_tests =
       assert_bool "blocks" (not (Menu.classic (choices Auto) v2)) );
   ]
 
+(* [Menu.opponent_name]: greedy, the oldest and newest shipped models
+   whatever their folder, and an unknown model by its file name *)
+let opponent_name_tests =
+  let named name ai expected =
+    name >:: fun _ -> assert_equal ~printer:Fun.id expected (Menu.opponent_name ai)
+  in
+  [
+    named "greedy" None "Greedy (no training)";
+    named "oldest model" (Some "models/2026-11-27-2000-rounds-seed-42.txt")
+      "Lv 1: First AI (classic)";
+    named "newest model is the smartest" (Some "models/blocks-smooth.txt")
+      "Lv 5: Smartest (newest)";
+    named "folder does not matter" (Some "../models/blocks-waypoint.txt") "Lv 4: Pathfinder";
+    named "unknown model keeps its file name" (Some "models/history/hider-detour3.txt")
+      "hider-detour3";
+  ]
+
 (* ---------- Start ---------- *)
 
 (* [Start.button_at]: the middle of each button, the edges of the start
@@ -2595,7 +2612,7 @@ let suite =
     "mlp" >::: mlp_tests; "ppo" >::: ppo_tests;
     "trainer_ppo" >::: trainer_ppo_tests;
     "weights" >::: weights_tests; "speed" >::: speed_tests;
-    "jitter" >::: jitter_tests; "menu" >::: menu_tests;
+    "jitter" >::: jitter_tests; "menu" >::: menu_tests; "opponent_name" >::: opponent_name_tests;
     "start" >::: start_tests; "ui" >::: ui_tests; "chip" >::: chip_tests; "over" >::: over_tests ]
 
 let () = run_test_tt_main suite
