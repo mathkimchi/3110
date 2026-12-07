@@ -1642,7 +1642,7 @@ let menu_tests =
   let v1 = Some (Weights.load "../models/2026-11-27-2000-rounds-seed-42.txt") in
   let v2 =
     let ag = Ppo.init ~version:Ppo.V2 (Random.State.make [| 0 |]) in
-    Some Weights.{ seed = 0; hider = Some ag; hunter = None }
+    Some Weights.{ seed = 0; repeat = 1; hider = Some ag; hunter = None }
   in
   [
     ( "Classic is classic, even for a V2 model" >:: fun _ ->
