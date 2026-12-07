@@ -69,96 +69,113 @@ type button =
 
 let times = [ 20.; 60.; 100. ]
 let ink = Raylib.Color.create 0 0 128 255 (* navy, like the overlay text *)
-let error_color = Raylib.Color.create 192 48 48 255
-let fade = Raylib.Color.create 255 255 255 210
+let error_color = Raylib.Color.create 168 40 40 255 (* error-ink, #A82828 *)
 
-(* the game box of overlay.png in canvas pixels, and where buttons go in it *)
+(* the game box of overlay.png in canvas pixels, and where the help text
+   goes in it *)
 let box_x = 468.
 let box_y = 152.
 let box_size = 800.
 let label_x = 500.
-let buttons_x = 660.
-let buttons_right = 1240.
-let button_h = 40.
-let gap = 12.
 let font = 20
+
+(* where the game setup popup's frame is on the canvas, from Figma *)
+let popup = (242., 55.)
+
+(* Figma: the settings are at (40, 480) in the popup. In them, the rows
+   are at y = 0 (opponent), 216 (map) and 310 (time), each with its label
+   at x = 0 and its chips from x = 144, at most 616 wide *)
+let options_x = 40. +. 144.
+let options_w = 616.
+let opponent_y = 480.
+let map_y = 480. +. 216.
+let time_y = 480. +. 310.
 
 (* [text s x y size c] writes [s] at canvas pixel ([x], [y]). *)
 let text s x y size c =
   Raylib.draw_text s (int_of_float x) (int_of_float y) size c
 
-(* [rows opps c] is each row of the menu: its title and its buttons, each
-   with its label and whether it is selected in [c] *)
+(* [rows opps c] is each row of chips: its y in the popup, then its
+   buttons, each with its label and whether it is selected in [c] *)
 let rows opps c =
   [
-    ( "You play",
-      [ (Side false, "Hider", not c.play_hunter); (Side true, "Hunter", c.play_hunter) ]
-    );
-    ( "Opponent",
-      List.map (fun o -> (Opponent o, o.label, o.file = c.ai)) opps );
-    ( "Map",
+    (opponent_y, List.map (fun o -> (Opponent o, o.label, o.file = c.ai)) opps);
+    ( map_y,
       List.map
         (fun (m, l) -> (Map m, l, c.map = m))
         [ (Auto, "Auto"); (Blocks, "Blocks"); (Classic, "Classic") ] );
-    ( "Time",
-      List.map (fun t -> (Time t, Printf.sprintf "%g s" t, c.time = t)) times );
+    (time_y, List.map (fun t -> (Time t, Printf.sprintf "%g s" t, c.time = t)) times);
   ]
 
-(* [layout opps c] places every button: its action, label, whether it is
-   selected, and its rectangle in canvas pixels; also the row titles and
-   their heights. Buttons that do not fit on a line wrap to the next. *)
-let layout opps c =
-  let y = ref (box_y +. 50.) in
-  let titles = ref [] in
-  let buttons =
-    List.concat_map
-      (fun (title, bs) ->
-        titles := (title, !y) :: !titles;
-        let x = ref buttons_x in
-        let placed =
-          List.map
-            (fun (b, label, on) ->
-              let w = float (Raylib.measure_text label font) +. 32. in
-              if !x > buttons_x && !x +. w > buttons_right then begin
-                x := buttons_x;
-                y := !y +. button_h +. gap
-              end;
-              let r = Raylib.Rectangle.create !x !y w button_h in
-              x := !x +. w +. gap;
-              (b, label, on, r))
-            bs
-        in
-        y := !y +. button_h +. (2. *. gap) +. 8.;
-        placed)
-      (rows opps c)
+(* [layout s opps c] is every button of the menu: its action, its label,
+   whether it is selected in [c], and its rectangle in canvas pixels. The
+   side tiles and start are where the popup picture draws them (Figma: the
+   tiles at (124, 60) and (436, 60), start at (331, 849)); the chips are as
+   wide as their labels in the fonts of [s] and wrap onto more lines *)
+let layout s opps c =
+  let px, py = popup in
+  let chips (y, row) =
+    let rects =
+      Chip.flow ~text_w:(Chip.text_width s) ~x:(px +. options_x) ~y:(py +. y)
+        ~max_w:options_w
+        (List.map (fun (_, label, _) -> label) row)
+    in
+    List.map2 (fun (b, label, on) r -> (b, label, on, r)) row rects
   in
-  let start = Raylib.Rectangle.create buttons_x (!y +. 10.) 160. 52. in
-  (buttons @ [ (Start, "Start", true, start) ], List.rev !titles)
+  [
+    (Side false, "cactus (A)", not c.play_hunter, Ui.box popup 124. 60. 280. 372.);
+    (Side true, "camel (D)", c.play_hunter, Ui.box popup (124. +. 312.) 60. 280. 372.);
+  ]
+  @ List.concat_map chips (rows opps c)
+  @ [ (Start, "Enter: start", true, Ui.box popup 331. 849. 178. 56.) ]
 
-(* [draw_button label on r] draws a rounded button, filled navy if [on] *)
-let draw_button label on r =
-  Raylib.draw_rectangle_rounded r 0.5 8 (if on then ink else Raylib.Color.white);
-  Raylib.draw_rectangle_rounded_lines_ex r 0.5 8 2. ink;
-  let w = float (Raylib.measure_text label font) in
-  text label
-    (Raylib.Rectangle.x r +. ((Raylib.Rectangle.width r -. w) /. 2.))
-    (Raylib.Rectangle.y r +. ((Raylib.Rectangle.height r -. float font) /. 2.))
-    font
-    (if on then Raylib.Color.white else ink)
+(* [draw_fallback s buttons] is the popup without its picture: the dim, the
+   row labels, and the side tiles and start as chips in the middle of where
+   their pictures would be *)
+let draw_fallback s buttons =
+  let px, py = popup in
+  Raylib.draw_rectangle 0 0 1324 1080 (Raylib.Color.create 74 74 120 140);
+  List.iter
+    (fun (label, y) ->
+      Display.draw_text s Display.Label label (px +. 40.) (py +. y +. 7.) ink)
+    [ ("OPPONENT", opponent_y); ("MAP", map_y); ("TIME", time_y) ];
+  List.iter
+    (fun (b, label, on, (r : Rect.t)) ->
+      match b with
+      | Side _ | Start ->
+          let w = Chip.width (Chip.text_width s) label in
+          let x = r.pos.x +. ((r.w -. w) /. 2.)
+          and y = r.pos.y +. ((r.h -. Chip.height) /. 2.) in
+          Chip.draw s label on Rect.{ pos = Vec2d.{ x; y }; w; h = Chip.height }
+      | Opponent _ | Map _ | Time _ -> ())
+    buttons
 
-(* [draw_menu buttons titles error] fades the map behind it, then draws the
-   row titles, buttons and [error], if any *)
-let draw_menu buttons titles error =
-  Raylib.draw_rectangle_rec (Raylib.Rectangle.create box_x box_y box_size box_size) fade;
-  List.iter (fun (t, y) -> text t label_x (y +. 10.) font ink) titles;
-  List.iter (fun (_, label, on, r) -> draw_button label on r) buttons;
+(* [draw_menu s c buttons error] draws the game setup popup for [c]: its
+   picture (the side [c] plays is picked in it), then the chips of
+   [buttons] and [error], if any, under start *)
+let draw_menu s c buttons error =
+  let picture =
+    if c.play_hunter then Display.Game_setup_camel else Display.Game_setup_cactus
+  in
+  (match Display.popup_picture s picture with
+  | Some tex -> Raylib.draw_texture tex 0 0 Raylib.Color.white
+  | None -> draw_fallback s buttons);
+  List.iter
+    (fun (b, label, on, r) ->
+      match b with
+      | Opponent _ | Map _ | Time _ -> Chip.draw s label on r
+      | Side _ | Start -> ())
+    buttons;
+  (* Figma: start ends at y = 905 in the popup, which is 945 tall *)
   Option.iter
     (fun m ->
-      let _, _, _, r = List.nth buttons (List.length buttons - 1) in
-      text m label_x (Raylib.Rectangle.y r +. 72.) font error_color)
-    error;
-  text "Enter or Start to play, H for help, Q to quit" label_x
-    (box_y +. box_size -. 40.) font ink
+      let m = Display.fit_text s Display.Small m options_w in
+      let w, h = Display.measure_text s Display.Small m in
+      Display.draw_text s Display.Small m
+        (fst popup +. 420. -. (w /. 2.))
+        (snd popup +. 905. +. ((40. -. h) /. 2.))
+        error_color)
+    error
 
 (* the help: each line's indent from [label_x], its text, and whether it is
    a heading; [None] is a blank line *)
@@ -187,7 +204,9 @@ let help_keys =
     ("Q", [ "quit" ]);
   ]
 
-let draw_help () =
+(* [draw_help_text ()] fades the game box and writes [help_lines] and
+   [help_keys] over it: the help for when there is no help picture *)
+let draw_help_text () =
   Raylib.draw_rectangle_rec
     (Raylib.Rectangle.create box_x box_y box_size box_size)
     (Raylib.Color.create 255 255 255 235);
@@ -210,6 +229,11 @@ let draw_help () =
         lines)
     help_keys;
   text "H to close" label_x (box_y +. box_size -. 40.) font ink
+
+let draw_help sprites =
+  match Display.popup_picture sprites Display.Help with
+  | Some tex -> Raylib.draw_texture tex 0 0 Raylib.Color.white
+  | None -> draw_help_text ()
 
 (* [model_of opps c] is the loaded model of [c.ai] *)
 let model_of opps c =
@@ -236,24 +260,16 @@ let run sprites start =
   let rec loop ?(help = false) c error =
     if Raylib.window_should_close () then None
     else begin
-      let buttons, titles = layout opps c in
+      let buttons = layout sprites opps c in
       Display.draw
         ~extra:(fun () ->
-          if help then draw_help () else draw_menu buttons titles error)
+          if help then draw_help sprites else draw_menu sprites c buttons error)
         sprites (preview opps c) Game.Ongoing;
       let help_pressed = Raylib.is_key_pressed Raylib.Key.H in
       if help then loop ~help:(not help_pressed) c error
       else if help_pressed then loop ~help:true c error
       else
-      let clicked =
-        if Raylib.is_mouse_button_pressed Raylib.MouseButton.Left then
-          let p = Display.to_canvas (Raylib.get_mouse_position ()) in
-          List.find_map
-            (fun (b, _, _, r) ->
-              if Raylib.check_collision_point_rec p r then Some b else None)
-            buttons
-        else None
-      in
+      let clicked = Ui.clicked (List.map (fun (b, _, _, r) -> (b, r)) buttons) in
       let start_pressed =
         Raylib.is_key_pressed Raylib.Key.Enter
         || Raylib.is_key_pressed Raylib.Key.Kp_enter
@@ -268,7 +284,12 @@ let run sprites start =
           let f = Option.value file ~default:"" in
           loop c (Some (Printf.sprintf "cannot load %s: %s" f m))
       | Some (Opponent o) -> loop { c with ai = o.file } None
-      | None -> loop c error
+      | None ->
+          (* A and D pick a side, as the keys on the side tiles say *)
+          if Raylib.is_key_pressed Raylib.Key.A then loop { c with play_hunter = false } error
+          else if Raylib.is_key_pressed Raylib.Key.D then
+            loop { c with play_hunter = true } error
+          else loop c error
     end
   in
   loop start error
