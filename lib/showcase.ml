@@ -133,6 +133,18 @@ let stages =
         "After 3000 rounds it survives 49% of 30 s rounds, but by running: \
          it learned to let go of blocks, not to use them.";
       ];
+    (* skipped until the final run saves its model there; update the
+       caption with that run's eval numbers *)
+    stage "Sealing doorways with boxes" "Dec 7" Rules.fair "models/history/hider-gap.txt"
+      [
+        "Each of the four narrow side gaps is just wide enough for one box to \
+         seal, forcing the hunter all the way around through the middle.";
+        "So half the rounds started with the hider carrying a box at a gap, \
+         and it was paid a little for every step it held a box and a lot for \
+         every step a box blocked the hunter's shortest path.";
+        "Instead of dropping boxes, it now carries one about a third of the \
+         time.";
+      ];
   ]
 
 (* ---------- drawing ---------- *)
