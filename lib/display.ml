@@ -140,6 +140,7 @@ type sprites = {
   block : Raylib.Texture.t option;
   popups : (popup * Raylib.Texture.t) list;
   fonts : (text_style * Raylib.Font.t) list;
+  wall : Raylib.Texture.t option;
 }
 
 (* [load_png path] is the picture in file [path], or [None] if there is no
@@ -175,10 +176,11 @@ let load_sprites () =
     camel = load_png "assets/camel.png";
     cactus = load_png "assets/cactus.png";
     overlay = load_png "assets/overlay.png";
-    block = load_png "assets/block.png";
+   
     popups = List.filter_map load_popup all_popups;
     fonts = List.filter_map load_font all_styles;
-  }
+  block = load_png "assets/movable_wall.png"; 
+  wall = load_png "assets/immovable_wall.png"; }
 
 let unload_sprites s =
   Option.iter Raylib.unload_texture s.camel;
@@ -189,6 +191,7 @@ let unload_sprites s =
   List.iter (fun (_, font) -> Raylib.unload_font font) s.fonts
 
 let popup_picture s p = List.assoc_opt p s.popups
+  Option.iter Raylib.unload_texture s.wall
 (* [sprite_of_role s r] is the picture for side [r], if [s] has one. *)
 let sprite_of_role s = function
   | Entity.Hunter -> s.camel
@@ -215,6 +218,39 @@ let on_screen (r : Rect.t) : Rect.t =
     w = world_scale *. r.w;
     h = world_scale *. r.h;
   }
+
+(** [draw_wall s r] draws an immovable wall using repeated wall
+    artwork, keeping the outer arena border unchanged. *)
+let draw_wall s (r : Rect.t) =
+  draw_rect wall_color (on_screen r);
+  match s.wall with
+  | None -> ()
+  | Some tex ->
+      if r.w < 400. && r.h < 400. then
+        let horizontal = r.w >= r.h in
+        let size = Float.min r.w r.h in
+        let length = Float.max r.w r.h in
+        let rec tiles offset =
+          if offset < length then
+            let amount = Float.min size (length -. offset) in
+            let tile =
+              if horizontal then
+                Rect.{
+                  pos = Vec2d.{ x = r.pos.x +. offset; y = r.pos.y };
+                  w = amount;
+                  h = size;
+                }
+              else
+                Rect.{
+                  pos = Vec2d.{ x = r.pos.x; y = r.pos.y +. offset };
+                  w = size;
+                  h = amount;
+                }
+            in
+            draw_png tex (on_screen tile);
+            tiles (offset +. amount)
+        in
+        if size > 0. then tiles 0.
 (* [draw_entity s e] draws [e] as its picture from [s], or as a square in its
    side's color if [s] has no picture for it. *)
 let draw_entity s (e : Entity.t) =
@@ -305,7 +341,7 @@ let draw ?(extra = fun () -> ()) sprites g outcome =
   Raylib.begin_drawing ();
   Raylib.clear_background Raylib.Color.raywhite;
   Raylib.begin_mode_2d (fit_camera ());
-  List.iter (fun w -> draw_rect wall_color (on_screen w)) (World.walls (Game.world g));
+  List.iter (draw_wall sprites) (World.walls (Game.world g));
   draw_blocks sprites (Game.world g);
   List.iter (draw_entity sprites) (World.entities (Game.world g));
   Option.iter (fun tex -> Raylib.draw_texture tex 0 0 Raylib.Color.white) sprites.overlay;
