@@ -1,0 +1,41 @@
+name: Autoformat OCaml
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  format:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+        with:
+          ref: main
+
+      - name: Set up OCaml
+        uses: ocaml/setup-ocaml@v3
+        with:
+          ocaml-compiler: "5.3.0"
+          opam-pin: false
+
+      - name: Install OCamlformat
+        run: opam install ocamlformat.0.29.0 -y
+
+      - name: Format OCaml files
+        run: |
+          git ls-files -z '*.ml' '*.mli' | xargs -0 -n 1 opam exec -- ocamlformat --inplace
+
+      - name: Create formatting pull request
+        uses: peter-evans/create-pull-request@v8
+        with:
+          branch: autoformat-ocaml
+          base: main
+          commit-message: "Autoformat OCaml code"
+          title: "Autoformat OCaml code"
+          body: "Automatically formatted OCaml source files."
+          delete-branch: true
