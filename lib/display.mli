@@ -36,15 +36,20 @@ type popup =
     and the translucent dim behind it. *)
 
 type sprites
-(** The camel, cactus, movable wall, immovable wall and overlay pictures.
+(** The camel, cactus, movable wall, immovable wall and overlay pictures,
+    the popup pictures, and a font for each text style.
     AF: each picture is either loaded or absent. Missing entity and wall
-    pictures are replaced by colored rectangles.
-    RI: every picture was loaded after the window opened. *)
+    pictures are drawn as colored rectangles. A style with no font is drawn
+    in Raylib's built-in font at the same size.
+    RI: every picture and font was loaded after the window opened, and each
+    popup and each style has at most one picture or font. *)
 
 val load_sprites : unit -> sprites
 (** [load_sprites ()] loads [assets/camel.png], [assets/cactus.png],
-    [assets/overlay.png], [assets/movable_wall.png], and
-    [assets/immovable_wall.png], skipping any file that does not exist.
+    [assets/overlay.png], [assets/movable_wall.png],
+    [assets/immovable_wall.png], the picture of every popup from
+    [assets/popups] and the font of every text style from [assets/fonts],
+    skipping any file that does not exist.
     Requires: the Raylib window is open. *)
 
 val unload_sprites : sprites -> unit

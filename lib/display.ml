@@ -176,11 +176,11 @@ let load_sprites () =
     camel = load_png "assets/camel.png";
     cactus = load_png "assets/cactus.png";
     overlay = load_png "assets/overlay.png";
-   
+    block = load_png "assets/movable_wall.png";
+    wall = load_png "assets/immovable_wall.png";
     popups = List.filter_map load_popup all_popups;
     fonts = List.filter_map load_font all_styles;
-  block = load_png "assets/movable_wall.png"; 
-  wall = load_png "assets/immovable_wall.png"; }
+  }
 
 let unload_sprites s =
   Option.iter Raylib.unload_texture s.camel;
@@ -188,10 +188,11 @@ let unload_sprites s =
   Option.iter Raylib.unload_texture s.overlay;
   Option.iter Raylib.unload_texture s.block;
   List.iter (fun (_, tex) -> Raylib.unload_texture tex) s.popups;
-  List.iter (fun (_, font) -> Raylib.unload_font font) s.fonts
+  List.iter (fun (_, font) -> Raylib.unload_font font) s.fonts;
+  Option.iter Raylib.unload_texture s.wall
 
 let popup_picture s p = List.assoc_opt p s.popups
-  Option.iter Raylib.unload_texture s.wall
+
 (* [sprite_of_role s r] is the picture for side [r], if [s] has one. *)
 let sprite_of_role s = function
   | Entity.Hunter -> s.camel
