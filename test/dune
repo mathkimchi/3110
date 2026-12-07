@@ -1,7 +1,7 @@
 (test
  (name test_hideseek)
  (deps ../python/ppo_torch.py ../models/2026-11-27-2000-rounds-seed-42.txt
-  ../models/blocks-waypoint.txt)
+  ../models/blocks-waypoint.txt ../models/blocks-smooth.txt)
  ; sequential: each parallel worker would start its own PyTorch process
  (action
   (run %{test} -runner sequential))

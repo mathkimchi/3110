@@ -34,6 +34,8 @@ let noise_halflife = ref 0.
 let detour = ref 0.
 let freeze_hunter = ref false
 let near_block = ref 0.
+let near_gap = ref 0.
+let carry = ref 0.
 
 let positive name set x =
   if x <= 0 then raise (Arg.Bad (name ^ " must be greater than 0"));
@@ -133,6 +135,23 @@ let speclist =
       " start this fraction of rounds with the hider beside a block, half of \
        those holding it (see Spawn.near_block), e.g. --near-block=0.5 \
        (default 0)" );
+    ( "--near-gap",
+      Arg.Float
+        (fun x ->
+          if Float.is_nan x || x < 0. || x > 1. then
+            raise (Arg.Bad "--near-gap must be between 0 and 1");
+          near_gap := x),
+      " start this fraction of rounds with the hider carrying a block into one \
+       of the side gaps a block can seal, the hunter beyond it (see \
+       Spawn.near_gap; block map only), e.g. --near-gap=0.5 (default 0)" );
+    ( "--carry-bonus",
+      Arg.Float
+        (fun x ->
+          if Float.is_nan x || x < 0. then raise (Arg.Bad "--carry-bonus must be 0 or more");
+          carry := x),
+      " pay the hider this much more survival reward (and take it from the \
+       hunter) for each step it carries a block, e.g. --carry-bonus=0.25 for \
+       1.25x (default 0: none)" );
     ( "--repeat",
       Arg.Int (positive "--repeat" (fun n -> repeat := Some n)),
       " decide every N steps of 0.05 s and keep moving the same way in \
@@ -209,7 +228,8 @@ let usage =
    [--hider-in=FILE] [--hunter-in=FILE] [--python=CMD] [--map=blocks|classic] \
    [--upgrade] [--rays] [--waypoint] [--reset-noise] [--log=FILE] [--encourage-holding] \
    [--checkpoint-every=N] [--shield-bonus=X] [--jitter=X] [--path-shaping=X] [--rules=classic|rebalanced|current] \
-   [--repeat=N] [--noise-halflife=S] [--detour-bonus=X] [--freeze-hunter] [--near-block=P]"
+   [--repeat=N] [--noise-halflife=S] [--detour-bonus=X] [--freeze-hunter] [--near-block=P] \
+   [--near-gap=P] [--carry-bonus=X]"
 
 (* [checkpoint_name out n] is where the checkpoint after round [n] of a run
    saving to [out] goes: [out] without its extension, then .roundN.txt *)
@@ -488,7 +508,8 @@ let () =
   Printf.printf
     "train --rounds=%d --time=%g --seed=%d --hider=%s --hunter=%s --speed=%g \
      --batch=%d%s%s%s%s --map=%s%s%s --shield-bonus=%g --jitter=%g --path-shaping=%g --rules=%s \
-     --repeat=%d --noise-halflife=%g --detour-bonus=%g%s  (dt %g s)\n\
+     --repeat=%d --noise-halflife=%g --detour-bonus=%g --carry-bonus=%g --near-block=%g \
+     --near-gap=%g%s  (dt %g s)\n\
      %!"
     !rounds !time_limit seed (side_name !hider_ppo) (side_name !hunter_ppo) !speed !batch
     (file_opt "out" !out) (file_opt "in" !input) (file_opt "hider-in" !hider_in)
@@ -496,7 +517,8 @@ let () =
     (if !classic then "classic" else "blocks")
     (if !upgrade then " --upgrade" else "")
     ((if !rays then " --rays" else "") ^ if !waypoint then " --waypoint" else "")
-    !shield !jitter !path_shaping !rules.name repeat !noise_halflife !detour
+    !shield !jitter !path_shaping !rules.name repeat !noise_halflife !detour !carry !near_block
+    !near_gap
     (if !freeze_hunter then " --freeze-hunter" else "")
     Trainer.dt;
   if !freeze_hunter && not !hunter_ppo then fail "--freeze-hunter needs --hunter=ppo";
@@ -595,6 +617,12 @@ let () =
           Spawn.near_block ~hold:(Random.State.bool rng) rng w
         else w
       in
+      (* --near-gap: likewise draws nothing when off *)
+      let w =
+        if (not !classic) && !near_gap > 0. && Random.State.float rng 1. < !near_gap then
+          Spawn.near_gap rng w
+        else w
+      in
       let t0 = Unix.gettimeofday () in
       Trainer.start_round !batch_watch;
       let show = show sprites t0 !time_limit in
@@ -603,7 +631,7 @@ let () =
           ~on_step:(fun g o ->
             Trainer.count_step !batch_watch g o;
             show g o)
-          ~shield:!shield ~detour:!detour ~jitter:!jitter ~path_shaping:!path_shaping ~repeat
+          ~shield:!shield ~detour:!detour ~carry:!carry ~jitter:!jitter ~path_shaping:!path_shaping ~repeat
           ~noise_halflife:!noise_halflife ~rules:!rules rng ~time_limit:!time_limit
           ~hider:(Option.map Ppo.agent hider) ~hunter:(Option.map Ppo.agent hunter) w
       in

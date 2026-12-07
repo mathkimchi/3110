@@ -194,7 +194,7 @@ let samples ~step_dt ~bootstrap log =
       { Ppo.obs = s.obs; act = s.act; logp = s.logp; adv = adv.(i); ret = ret.(i) })
     steps
 
-let play_ppo ?(on_step = fun _ _ -> ()) ?(shield = 0.) ?(detour = 0.) ?(jitter = 0.)
+let play_ppo ?(on_step = fun _ _ -> ()) ?(shield = 0.) ?(detour = 0.) ?(carry = 0.) ?(jitter = 0.)
     ?(path_shaping = 0.) ?(repeat = 1) ?(noise_halflife = 0.) ?rules rng ~time_limit ~hider
     ~hunter w =
   if List.length (World.hiders w) <> 1 || List.length (World.hunters w) <> 1
@@ -246,7 +246,8 @@ let play_ppo ?(on_step = fun _ _ -> ()) ?(shield = 0.) ?(detour = 0.) ?(jitter =
         let detouring =
           if detour <> 0. then detour *. Float.min 1. (forced_detour w' /. detour_scale) else 0.
         in
-        1. +. shielding +. detouring
+        let carrying = if carry <> 0. && World.carrying w' <> [] then carry else 0. in
+        1. +. shielding +. detouring +. carrying
     in
     (* every reward goes to the side's newest decision, discounted by how
        many steps into it it came, so a decision lasting [repeat] steps

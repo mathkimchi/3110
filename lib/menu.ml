@@ -31,25 +31,55 @@ type opponent = {
   model : (Weights.t option, string) result;
 }
 
+(* the models we ship, oldest (least trained) first, by file name without
+   its folder or extension, each with the name the menu and the STATS panel
+   give it: the higher the level, the newer and smarter *)
+let levels =
+  [
+    ("2026-11-27-2000-rounds-seed-42", "Lv 1: First AI (classic)");
+    ("blocks-rebalance-ppo-vs-ppo", "Lv 2: Runner");
+    ("blocks-throttle", "Lv 3: Speed control");
+    ("blocks-waypoint", "Lv 4: Pathfinder");
+    ("blocks-smooth", "Lv 5: Smartest (newest)");
+  ]
+
+let greedy_name = "Greedy (no training)"
+let base f = Filename.remove_extension (Filename.basename f)
+
+let opponent_name = function
+  | None -> greedy_name
+  | Some f -> Option.value (List.assoc_opt (base f) levels) ~default:(base f)
+
+(* [rank f] is where model file [f] goes in the list: the shipped ones by
+   level, then any other in name order *)
+let rank f =
+  let rec find i = function
+    | [] -> (List.length levels, base f)
+    | (n, _) :: rest -> if n = base f then (i, "") else find (i + 1) rest
+  in
+  find 0 levels
+
 (* [load f] is the opponent saved in model file [f] *)
 let load f =
-  let name = Filename.remove_extension (Filename.basename f) in
+  let name = opponent_name (Some f) in
+  let known = List.mem_assoc (base f) levels in
   match Weights.load f with
   | w ->
-      let label = if before_blocks w then name ^ " (classic)" else name in
+      let label = if before_blocks w && not known then name ^ " (classic)" else name in
       { file = Some f; label; model = Ok (Some w) }
   | exception (Sys_error m | Failure m) ->
       { file = Some f; label = name ^ " (broken)"; model = Error m }
 
-(* [opponents extra] is the greedy AI, then every models/*.txt, then [extra]
-   if it is a file not already listed *)
+(* [opponents extra] is the greedy AI, then every models/*.txt from the
+   least to the most trained (see [rank]), then [extra] if it is a file not
+   already listed *)
 let opponents extra =
   let files =
     if Sys.file_exists "models" && Sys.is_directory "models" then
       Sys.readdir "models" |> Array.to_list
       |> List.filter (fun f -> Filename.check_suffix f ".txt")
-      |> List.sort compare
       |> List.map (Filename.concat "models")
+      |> List.sort (fun a b -> compare (rank a) (rank b))
     else []
   in
   let files =
@@ -57,7 +87,7 @@ let opponents extra =
     | Some f when not (List.mem f files) -> files @ [ f ]
     | _ -> files
   in
-  { file = None; label = "Greedy"; model = Ok None } :: List.map load files
+  { file = None; label = greedy_name; model = Ok None } :: List.map load files
 
 (* what a button does *)
 type button =
@@ -65,7 +95,12 @@ type button =
   | Opponent of opponent
   | Map of map
   | Time of float
+  | Watch  (** the showcase of how the AI learned *)
   | Start
+
+type result =
+  | Play of choices * Weights.t option
+  | Showcase of choices
 
 let times = [ 20.; 60.; 100. ]
 let ink = Raylib.Color.create 0 0 128 255 (* navy, like the overlay text *)
@@ -107,6 +142,18 @@ let rows opps c =
     (time_y, List.map (fun t -> (Time t, Printf.sprintf "%g s" t, c.time = t)) times);
   ]
 
+(* the showcase chip: at the right end of the time row, which its few
+   short chips leave free *)
+let watch_label = "Watch the AI learn (W)"
+
+let watch_chip s =
+  let px, py = popup in
+  let w = Chip.width (Chip.text_width s) watch_label in
+  ( Watch,
+    watch_label,
+    false,
+    Rect.{ pos = Vec2d.{ x = px +. options_x +. options_w -. w; y = py +. time_y }; w; h = Chip.height } )
+
 (* [layout s opps c] is every button of the menu: its action, its label,
    whether it is selected in [c], and its rectangle in canvas pixels. The
    side tiles and start are where the popup picture draws them (Figma: the
@@ -127,6 +174,7 @@ let layout s opps c =
     (Side true, "camel (D)", c.play_hunter, Ui.box popup (124. +. 312.) 60. 280. 372.);
   ]
   @ List.concat_map chips (rows opps c)
+  @ [ watch_chip s ]
   @ [ (Start, "Enter: start", true, Ui.box popup 331. 849. 178. 56.) ]
 
 (* [draw_fallback s buttons] is the popup without its picture: the dim, the
@@ -147,7 +195,7 @@ let draw_fallback s buttons =
           let x = r.pos.x +. ((r.w -. w) /. 2.)
           and y = r.pos.y +. ((r.h -. Chip.height) /. 2.) in
           Chip.draw s label on Rect.{ pos = Vec2d.{ x; y }; w; h = Chip.height }
-      | Opponent _ | Map _ | Time _ -> ())
+      | Opponent _ | Map _ | Time _ | Watch -> ())
     buttons
 
 (* [draw_menu s c buttons error] draws the game setup popup for [c]: its
@@ -163,7 +211,7 @@ let draw_menu s c buttons error =
   List.iter
     (fun (b, label, on, r) ->
       match b with
-      | Opponent _ | Map _ | Time _ -> Chip.draw s label on r
+      | Opponent _ | Map _ | Time _ | Watch -> Chip.draw s label on r
       | Side _ | Start -> ())
     buttons;
   (* Figma: start ends at y = 905 in the popup, which is 945 tall *)
@@ -275,8 +323,9 @@ let run sprites start =
         || Raylib.is_key_pressed Raylib.Key.Kp_enter
       in
       match clicked with
-      | _ when start_pressed -> Some (c, model_of opps c)
-      | Some Start -> Some (c, model_of opps c)
+      | _ when start_pressed -> Some (Play (c, model_of opps c))
+      | Some Start -> Some (Play (c, model_of opps c))
+      | Some Watch -> Some (Showcase c)
       | Some (Side h) -> loop { c with play_hunter = h } error
       | Some (Map m) -> loop { c with map = m } error
       | Some (Time t) -> loop { c with time = t } error
@@ -289,6 +338,7 @@ let run sprites start =
           if Raylib.is_key_pressed Raylib.Key.A then loop { c with play_hunter = false } error
           else if Raylib.is_key_pressed Raylib.Key.D then
             loop { c with play_hunter = true } error
+          else if Raylib.is_key_pressed Raylib.Key.W then Some (Showcase c)
           else loop c error
     end
   in
